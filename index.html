@@ -1,0 +1,1259 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Motorsport Wiring Schematic Studio</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    if (window.tailwind) tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            oled: '#0a0a0a',
+            panel: '#141414',
+            panelHover: '#1c1c1c',
+            borderDark: '#262626',
+            accentYellow: '#facc15',
+            accentRed: '#ef4444',
+            accentGreen: '#22c55e',
+            accentBlue: '#38bdf8',
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body { background-color: #0a0a0a; color: #f3f4f6; font-family: 'Inter', system-ui, sans-serif; }
+
+    .schematic-grid {
+      background-color: #080808;
+      background-image:
+        linear-gradient(to right, rgba(255,255,255,0.04) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255,255,255,0.04) 1px, transparent 1px),
+        linear-gradient(to right, rgba(255,255,255,0.08) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255,255,255,0.08) 1px, transparent 1px);
+      background-size: 20px 20px, 20px 20px, 100px 100px, 100px 100px;
+    }
+
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #0a0a0a; }
+    ::-webkit-scrollbar-thumb { background: #262626; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #404040; }
+
+    .comp-node { cursor: pointer; transition: filter 0.15s ease; }
+    .comp-node:hover { filter: drop-shadow(0 0 8px rgba(56,189,248,0.55)); }
+    .comp-node.selected { filter: drop-shadow(0 0 10px rgba(250,204,21,0.75)); }
+    .comp-node.flagged { filter: drop-shadow(0 0 9px rgba(239,68,68,0.95)); }
+
+    .issue-row { cursor: pointer; }
+    .issue-row:hover { background: rgba(255,255,255,0.04); }
+
+    /* Print: black on white, A4 landscape, schematic swapped to the light theme by JS (beforeprint) */
+    @page { size: A4 landscape; margin: 10mm; }
+    @media print {
+      html, body { background: #fff !important; }
+      body * { background: #fff !important; background-image: none !important; color: #000 !important;
+               border-color: #bbb !important; box-shadow: none !important; text-shadow: none !important; }
+      .no-print { display: none !important; }
+      .print-block { display: block !important; }
+      .print-full { width: 100% !important; max-width: 100% !important; margin: 0 !important; padding: 0 !important; }
+      section { break-inside: avoid; }
+      #schematicSvg { max-height: none !important; min-width: 0 !important; }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-oled text-gray-100 antialiased">
+
+  <!-- Top Header -->
+  <header class="no-print border-b border-borderDark bg-panel/95 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-[1800px] mx-auto px-4 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-yellow-400/10 border border-yellow-400/40 flex items-center justify-center shrink-0">
+          <svg class="w-5 h-5 text-accentYellow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold tracking-tight text-white leading-tight">Motorsport Wiring Schematic Studio</h1>
+          <p class="text-[11px] text-gray-400 font-mono">12V DC netlist → SVG • checked by code, not by the model • UK thinwall (mm²)</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="relative flex items-center">
+          <svg class="w-4 h-4 text-gray-500 absolute left-3 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
+          </svg>
+          <input id="apiKeyInput" type="password" autocomplete="off" placeholder="Gemini API Key (stored in this browser only)"
+            class="w-56 sm:w-72 pl-9 pr-3 py-2 text-xs font-mono bg-oled border border-borderDark rounded-lg text-gray-200 placeholder-gray-500 focus:outline-none focus:border-accentBlue transition" />
+        </div>
+
+        <button id="generateBtn" class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-accentBlue hover:bg-sky-300 text-black transition flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50">
+          <svg id="generateSpinner" class="hidden w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+            <circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle>
+            <path d="M12 2a10 10 0 0 1 10 10" stroke-linecap="round"></path>
+          </svg>
+          <span>Generate with Gemini</span>
+        </button>
+
+        <button id="loadPresetBtn" class="px-3 py-2 rounded-lg text-xs font-medium bg-panelHover hover:bg-neutral-700 border border-borderDark text-gray-200 transition cursor-pointer">
+          Load Default Preset
+        </button>
+      </div>
+    </div>
+
+    <div id="feedbackBanner" class="hidden max-w-[1800px] mx-auto px-4 pb-2.5">
+      <div id="feedbackContent" class="text-xs font-mono px-3 py-2 rounded-lg border flex items-center justify-between gap-2">
+        <span id="feedbackText"></span>
+        <button id="closeFeedbackBtn" class="text-gray-400 hover:text-white cursor-pointer">✕</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div class="print-block flex-1 max-w-[1800px] w-full mx-auto px-4 py-4 grid grid-cols-1 xl:grid-cols-12 gap-4">
+
+    <!-- Sidebar -->
+    <aside class="no-print xl:col-span-4 2xl:col-span-3 flex flex-col gap-4">
+
+      <section class="bg-panel border border-borderDark rounded-xl p-4 flex flex-col gap-3">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-gray-300">Circuit Requirements</h2>
+          <input id="modelInput" value="gemini-2.5-flash" spellcheck="false" title="Gemini model name"
+            class="w-36 text-[10px] font-mono px-1.5 py-0.5 rounded bg-oled text-accentYellow border border-yellow-400/30 focus:outline-none focus:border-accentYellow" />
+        </div>
+
+        <textarea id="requirementsInput" rows="4"
+          class="w-full p-3 text-xs font-mono bg-oled border border-borderDark rounded-lg text-gray-100 placeholder-gray-500 focus:outline-none focus:border-accentYellow leading-relaxed resize-y"
+        >Two 100W halogen auxiliary spotlights switched by a 40A 4-pin relay, supply fused near the battery, relay triggered from the main-beam feed through a cockpit SPST toggle switch.</textarea>
+
+        <div>
+          <p class="text-[11px] text-gray-400 mb-1.5">Quick-Add Requirements:</p>
+          <div class="flex flex-wrap gap-1.5">
+            <button data-chip="+ Navigator map light (switched, 1A fused, flexible gooseneck LED)" class="preset-chip px-2 py-1 rounded-md text-[11px] bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">+ Navigator Map Light</button>
+            <button data-chip="+ Electric fuel pump (relay, own fuse, inertia cutoff switch in the relay trigger)" class="preset-chip px-2 py-1 rounded-md text-[11px] bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">+ Fuel Pump (Relay)</button>
+            <button data-chip="+ Electric cooling fan (relay, thermostatic switch in parallel with a manual override toggle)" class="preset-chip px-2 py-1 rounded-md text-[11px] bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">+ Electric Cooling Fan</button>
+            <button data-chip="+ Master isolator in the battery negative so every circuit, including relay supplies, dies when it is switched off" class="preset-chip px-2 py-1 rounded-md text-[11px] bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">+ Master Isolator</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-2.5 pt-2 border-t border-borderDark">
+          <div>
+            <label class="block text-[11px] text-gray-400 mb-1">Lamp Type <span class="text-gray-600">(added to the prompt)</span></label>
+            <div class="grid grid-cols-2 gap-1 bg-oled p-1 rounded-lg border border-borderDark">
+              <button id="lampHalogenBtn" class="py-1.5 px-2 rounded-md text-[11px] font-medium bg-yellow-400/20 text-accentYellow border border-yellow-400/40 cursor-pointer transition">Halogen (100W)</button>
+              <button id="lampLedBtn" class="py-1.5 px-2 rounded-md text-[11px] font-medium text-gray-400 hover:text-gray-200 border border-transparent cursor-pointer transition">LED (30W)</button>
+            </div>
+          </div>
+          <div>
+            <label class="block text-[11px] text-gray-400 mb-1">Switch Style <span class="text-gray-600">(added to the prompt)</span></label>
+            <div class="grid grid-cols-2 gap-1 bg-oled p-1 rounded-lg border border-borderDark">
+              <button id="switchSpstBtn" class="py-1.5 px-2 rounded-md text-[11px] font-medium bg-sky-400/20 text-accentBlue border border-sky-400/40 cursor-pointer transition">SPST (Main Beam)</button>
+              <button id="switch3PosBtn" class="py-1.5 px-2 rounded-md text-[11px] font-medium text-gray-400 hover:text-gray-200 border border-transparent cursor-pointer transition">3-Pos (Off/On/Auto)</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="bg-panel border border-borderDark rounded-xl flex flex-col overflow-hidden">
+        <button id="toggleJsonBtn" class="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-panelHover transition cursor-pointer">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-semibold uppercase tracking-wider text-gray-300">JSON Netlist Editor</span>
+            <span id="jsonStatusDot" class="w-2 h-2 rounded-full bg-accentGreen" title="Valid JSON"></span>
+          </div>
+          <svg id="jsonChevron" class="w-4 h-4 text-gray-400 transform transition-transform rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+        </button>
+
+        <div id="jsonEditorContainer" class="px-4 pb-4 border-t border-borderDark flex flex-col gap-2.5">
+          <textarea id="jsonEditor" rows="14" spellcheck="false"
+            class="mt-3 w-full p-2.5 text-[11px] font-mono bg-oled border border-borderDark rounded-lg text-emerald-300 focus:outline-none focus:border-accentGreen leading-relaxed"></textarea>
+          <div class="flex items-center justify-between gap-2">
+            <span id="jsonErrorMsg" class="text-[11px] text-accentRed font-mono truncate">Edits re-render live when the JSON is valid.</span>
+            <button id="rerenderBtn" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-accentGreen hover:bg-green-400 text-black transition shrink-0 cursor-pointer">Re-render</button>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Canvas + panels -->
+    <main class="xl:col-span-8 2xl:col-span-9 flex flex-col gap-4 print-full">
+
+      <section class="bg-panel border border-borderDark rounded-xl overflow-hidden flex flex-col">
+        <div class="no-print px-4 py-2.5 border-b border-borderDark flex flex-wrap items-center justify-between gap-2 bg-panel">
+          <div class="flex items-center gap-2 min-w-0">
+            <h2 id="schematicTitle" class="text-sm font-semibold text-white truncate">Schematic</h2>
+            <span id="systemVoltageBadge" class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-oled border border-borderDark text-accentYellow shrink-0">12.6V DC</span>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5">
+            <div id="wireLegend" class="hidden sm:flex items-center gap-2 mr-2 text-[10px] font-mono text-gray-400">
+              <span class="flex items-center gap-1"><i class="w-2.5 h-1 rounded bg-accentRed inline-block"></i>Power</span>
+              <span class="flex items-center gap-1"><i class="w-2.5 h-1 rounded bg-accentBlue inline-block"></i>Control</span>
+              <span class="flex items-center gap-1"><i class="w-2.5 h-1 rounded bg-accentYellow inline-block"></i>Load</span>
+              <span class="flex items-center gap-1"><i class="w-2.5 h-1 rounded bg-slate-400 inline-block"></i>Ground</span>
+            </div>
+            <button id="wireModeBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">Wire colours: circuit</button>
+            <button id="resetViewBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">Reset View</button>
+            <button id="printBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">Print</button>
+            <button id="exportSvgBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-accentYellow hover:bg-yellow-300 text-black transition cursor-pointer">Export SVG</button>
+          </div>
+        </div>
+
+        <div class="schematic-grid w-full overflow-x-auto relative p-2 sm:p-4">
+          <svg id="schematicSvg" viewBox="0 0 1000 520" class="w-full h-auto min-w-[720px] max-h-[80vh] block mx-auto select-none" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+
+        <div class="no-print px-4 py-2 border-t border-borderDark bg-oled/90 text-xs font-mono text-gray-400 flex flex-wrap items-center justify-between gap-2">
+          <span id="statusText">Hover or click a component to inspect it. Click a design-check item to highlight the parts involved.</span>
+          <span id="componentCountBadge" class="text-[11px] text-gray-500">0 components • 0 wires</span>
+        </div>
+      </section>
+
+      <!-- Design check -->
+      <section class="bg-panel border border-borderDark rounded-xl p-4 flex flex-col gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-borderDark pb-2">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-200 flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-accentGreen" id="checkDot"></span>
+            Design Check <span class="text-gray-500 normal-case font-mono tracking-normal">(rule-based, runs on every render)</span>
+          </h3>
+          <div class="flex items-center gap-2">
+            <span id="checkSummary" class="text-[11px] font-mono text-gray-400"></span>
+            <button id="fixBtn" class="no-print hidden px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-accentBlue hover:bg-sky-300 text-black transition cursor-pointer disabled:opacity-50">Ask Gemini to fix</button>
+          </div>
+        </div>
+        <ul id="checkList" class="text-xs flex flex-col"></ul>
+        <details id="passDetails" class="text-xs text-gray-400">
+          <summary id="passSummary" class="cursor-pointer select-none"></summary>
+          <ul id="passList" class="mt-1.5 space-y-1 pl-4 list-disc text-emerald-300/80"></ul>
+        </details>
+        <p class="text-[10px] text-gray-500 leading-relaxed">
+          Checks use conservative planning ampacities for UK thinwall cable in a loom (see <code class="font-mono">AMPACITY</code> in the script).
+          They catch common mistakes but are no substitute for your cable supplier's datasheet, scrutineering, or the current Motorsport UK Blue Book.
+        </p>
+      </section>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+
+        <section class="bg-panel border border-borderDark rounded-xl p-4 flex flex-col gap-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-borderDark pb-2">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-200 flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-accentYellow"></span>Bill of Materials
+            </h3>
+            <label class="no-print text-[11px] font-mono text-gray-500 flex items-center gap-1.5">
+              avg run
+              <input id="runLenInput" type="number" min="0.1" step="0.1" value="1"
+                class="w-14 px-1.5 py-0.5 bg-oled border border-borderDark rounded text-gray-200 focus:outline-none focus:border-accentYellow" /> m
+            </label>
+          </div>
+          <p class="text-[10px] text-gray-500">Built from the netlist. Cable lengths = runs × average run + 20% spare; set <code class="font-mono">length_m</code> on any connection to override.</p>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="border-b border-borderDark text-gray-400 font-mono text-[11px]">
+                  <th class="py-2 pr-3 font-medium">Item</th>
+                  <th class="py-2 px-2 font-medium w-20 text-center">Qty</th>
+                  <th class="py-2 pl-2 font-medium">Notes</th>
+                </tr>
+              </thead>
+              <tbody id="bomTableBody" class="divide-y divide-borderDark/60 text-gray-200"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="bg-panel border border-borderDark rounded-xl p-4 flex flex-col gap-3">
+          <div class="border-b border-borderDark pb-2">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-200 flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-accentRed"></span>Assumptions &amp; Warnings
+            </h3>
+          </div>
+          <div class="flex flex-col gap-3 text-xs">
+            <div>
+              <h4 class="text-[11px] font-mono uppercase text-accentBlue mb-1.5">Design Assumptions</h4>
+              <ul id="assumptionsList" class="space-y-1.5 text-gray-300 list-disc list-inside"></ul>
+            </div>
+            <div class="pt-2 border-t border-borderDark">
+              <h4 class="text-[11px] font-mono uppercase text-accentYellow mb-1.5">Safety &amp; Scrutineering Notes</h4>
+              <ul id="warningsList" class="space-y-1.5 text-amber-200/90 list-disc list-inside"></ul>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- CORE: pure logic (no DOM). Everything the checker and renderer need.  -->
+  <!-- ===================================================================== -->
+  <script id="core">
+    const MONO = "'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace";
+    const SANS = "Inter, system-ui, 'Segoe UI', Arial, sans-serif";
+
+    const LANES = ['power', 'control', 'center', 'load', 'ground'];
+    const CIRCUITS = ['power', 'control', 'load', 'ground'];
+    const LANE_X = { power: 100, control: 280, center: 480, load: 700, ground: 880 };
+    const LANE_HEAD = [
+      ['power', 'POWER SUPPLY', 'power'],
+      ['control', 'CONTROL / TRIGGER', 'control'],
+      ['center', 'RELAY / SWITCHING', 'relay'],
+      ['load', 'LOADS', 'load'],
+      ['ground', 'CHASSIS EARTH', 'ground'],
+    ];
+
+    // Conservative planning ampacity (A) for UK thinwall auto cable in a loom. [mm², amps]
+    const AMPACITY = [[0.5,5],[0.75,8],[1,11],[1.5,14],[2,18],[2.5,21],[3,25],[4,30],[6,40],[10,60],[16,80],[25,105],[35,130],[50,165]];
+    function ampacityFor(mm2) {
+      const g = parseFloat(mm2);
+      if (!isFinite(g) || g <= 0) return null;
+      let a = null;
+      for (const [s, i] of AMPACITY) if (s <= g + 1e-9) a = i;
+      return a;
+    }
+
+    // ---- Palettes (dark for screen, light for print / export) -----------------
+    const PAL = {
+      dark:  { bg:'#080808', panel:'#141414', ink:'#e5e7eb', ink2:'#f3f4f6', dim:'#94a3b8', halo:'#080808', labelBg:'#0a0a0a',
+               power:'#ef4444', control:'#38bdf8', load:'#facc15', ground:'#94a3b8', relay:'#22c55e', guide:0.12 },
+      light: { bg:'#ffffff', panel:'#ffffff', ink:'#111827', ink2:'#000000', dim:'#475569', halo:'#ffffff', labelBg:'#ffffff',
+               power:'#b91c1c', control:'#0369a1', load:'#a16207', ground:'#475569', relay:'#15803d', guide:0.28 },
+    };
+
+    const COLOR_HEX = {
+      red:'#ef4444', black:'#1a1a1a', blue:'#2563eb', 'light blue':'#38bdf8', yellow:'#facc15', green:'#16a34a',
+      white:'#f5f5f5', brown:'#8b5a2b', orange:'#f97316', purple:'#9333ea', violet:'#9333ea', pink:'#f472b6',
+      grey:'#9ca3af', gray:'#9ca3af',
+    };
+    function parseWireColor(s) {
+      const parts = String(s || '').toLowerCase().split(/\s*[\/+]\s*|\s+with\s+|\s*-\s*/).map(x => x.trim()).filter(Boolean);
+      const base = COLOR_HEX[parts[0]] || null;
+      const tracer = parts[1] ? (COLOR_HEX[parts[1]] || null) : null;
+      return { base, tracer };
+    }
+    function luminance(hex) {
+      const n = parseInt(hex.slice(1), 16);
+      const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+      return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    }
+
+    // ---- Component type definitions: pins, internal conduction, bounding boxes ---
+    const SW2 = { IN: { dx: -34, dy: 0, dir: -1 }, OUT: { dx: 34, dy: 0, dir: 1 } };
+    const SW_BOX = { hw: 34, hu: 20, hd: 20, ty: 28, by: 34 };
+    const LOAD_PINS = { '+': { dx: -28, dy: 0, dir: -1 }, '-': { dx: 28, dy: 0, dir: 1 } };
+    const LOAD_BOX = { hw: 28, hu: 28, hd: 28, ty: 36, by: 42 };
+    const TYPES = {
+      battery:        { pins: { '+': { dx: 36, dy: -16, dir: 1 }, '-': { dx: 36, dy: 16, dir: 1 } }, internal: [], box: { hw: 36, hu: 28, hd: 28, ty: 36, by: 42 } },
+      fuse:           { pins: SW2, internal: [['IN', 'OUT', 'fuse']], box: { hw: 34, hu: 16, hd: 16, ty: 24, by: 30 } },
+      trigger_feed:   { pins: { OUT: { dx: 32, dy: 0, dir: 1 } }, internal: [], box: { hw: 32, hu: 16, hd: 16, ty: 24, by: 30 } },
+      switch:         { pins: SW2, internal: [['IN', 'OUT', 'switch']], box: SW_BOX },
+      switch_3pos:    { pins: { COM: { dx: -34, dy: 0, dir: -1 }, ON: { dx: 34, dy: -10, dir: 1 }, AUTO: { dx: 34, dy: 10, dir: 1 } },
+                        internal: [['COM', 'ON', 'switch'], ['COM', 'AUTO', 'switch']], box: SW_BOX },
+      thermal_switch: { pins: SW2, internal: [['IN', 'OUT', 'switch']], box: SW_BOX },
+      inertia_switch: { pins: SW2, internal: [['IN', 'OUT', 'switch']], box: SW_BOX },
+      isolator:       { pins: SW2, internal: [['IN', 'OUT', 'isolator']], box: SW_BOX },
+      relay_4pin:     { pins: { '30': { dx: -52, dy: -24, dir: -1 }, '86': { dx: -52, dy: 24, dir: -1 }, '87': { dx: 52, dy: -24, dir: 1 }, '85': { dx: 52, dy: 24, dir: 1 } },
+                        internal: [['30', '87', 'contact'], ['86', '85', 'coil']], box: { hw: 52, hu: 46, hd: 46, ty: 54, by: 62 } },
+      lamp:           { pins: LOAD_PINS, internal: [['+', '-', 'load']], box: LOAD_BOX },
+      motor:          { pins: LOAD_PINS, internal: [['+', '-', 'load']], box: LOAD_BOX },
+      ground:         { pins: { GND: { dx: -26, dy: 0, dir: -1 } }, internal: [], box: { hw: 26, hu: 24, hd: 24, ty: 32, by: 50 } },
+    };
+    const GENERIC_BOX = { hw: 36, hu: 22, hd: 22, ty: 0, by: 36 };
+
+    function pinDefsFor(comp) {
+      if (TYPES[comp.type]) return TYPES[comp.type].pins;
+      const pins = Array.isArray(comp.pins) && comp.pins.length ? comp.pins : ['IN', 'OUT'];
+      const defs = {};
+      pins.forEach((p, i) => { defs[String(p)] = { dx: i % 2 === 0 ? -36 : 36, dy: Math.floor(i / 2) * 14, dir: i % 2 === 0 ? -1 : 1 }; });
+      return defs;
+    }
+
+    function escapeXml(str) {
+      return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    // ---- Netlist preparation --------------------------------------------------
+    function resolveEnd(byId, str) {
+      const s = String(str ?? '');
+      const i = s.lastIndexOf(':');
+      if (i < 1) return { ok: false, err: `"${s}" isn't in COMPONENT:PIN form` };
+      const id = s.slice(0, i).trim();
+      const raw = s.slice(i + 1).trim().replace(/[−–]/g, '-');
+      const comp = byId.get(id);
+      if (!comp) return { ok: false, err: `unknown component "${id}"` };
+      const defs = pinDefsFor(comp);
+      const pin = defs[raw] ? raw : Object.keys(defs).find(p => p.toLowerCase() === raw.toLowerCase());
+      if (!pin) return { ok: false, err: `${id} has no pin "${raw}" (valid: ${Object.keys(defs).join(', ')})` };
+      return { ok: true, comp, pin, key: `${id}:${pin}`, def: defs[pin] };
+    }
+
+    function prepare(n) {
+      const list = Array.isArray(n.components) ? n.components.filter(c => c && c.id != null) : [];
+      const byId = new Map();
+      const dup = [];
+      list.forEach(c => { c.id = String(c.id); if (byId.has(c.id)) dup.push(c.id); else byId.set(c.id, c); });
+      const conns = (Array.isArray(n.connections) ? n.connections : []).map((raw, i) => {
+        const f = resolveEnd(byId, raw && raw.from), t = resolveEnd(byId, raw && raw.to);
+        return { raw: raw || {}, i, f, t, ok: !!(f.ok && t.ok) };
+      });
+      return { comps: [...byId.values()], byId, dup, conns };
+    }
+
+    function parseAmps(s) { if (s == null) return null; const m = String(s).match(/(\d+(?:\.\d+)?)\s*A\b/i); return m ? parseFloat(m[1]) : null; }
+    function parseWatts(s) { if (s == null) return null; const m = String(s).match(/(\d+(?:\.\d+)?)\s*W\b/i); return m ? parseFloat(m[1]) : null; }
+    function loadAmps(c) {
+      const a = parseAmps(c.rating) ?? parseAmps(c.label);
+      if (a != null) return a;
+      const w = parseWatts(c.rating) ?? parseWatts(c.label);
+      return w != null ? w / 12 : null;
+    }
+
+    // ===========================================================================
+    // DESIGN CHECKER
+    // ===========================================================================
+    function analyse(n) {
+      const P = prepare(n);
+      const issues = [], passes = [];
+      const add = (sev, msg, refs = []) => issues.push({ sev, msg, refs: [...new Set(refs)] });
+      const section = (text, fn) => { const n0 = issues.length; fn(); if (issues.length === n0) passes.push(text); };
+
+      // --- Structure
+      if (!P.comps.length) add('error', 'The netlist has no components.');
+      P.dup.forEach(id => add('error', `Duplicate component id "${id}".`, [id]));
+      const bad = P.conns.filter(c => !c.ok);
+      bad.forEach(c => {
+        const why = [c.f.ok ? null : c.f.err, c.t.ok ? null : c.t.err].filter(Boolean).join('; ');
+        add('error', `Wire ${c.i + 1} (${c.raw.from} → ${c.raw.to}) can't be drawn: ${why}.`);
+      });
+      if (P.conns.length && !bad.length) passes.push('Every wire lands on a real component pin');
+      P.comps.forEach(c => {
+        if (!TYPES[c.type]) add('warn', `${c.id}: type "${c.type}" isn't supported, so it is drawn as a generic box.`, [c.id]);
+        if (!LANES.includes(c.lane)) add('note', `${c.id}: lane "${c.lane}" isn't recognised, placed in the relay lane.`, [c.id]);
+      });
+
+      // --- Graph
+      const adj = new Map();
+      const link = (a, b, kind, wire) => { if (!adj.has(a)) adj.set(a, []); adj.get(a).push({ to: b, kind, wire }); };
+      P.conns.filter(c => c.ok).forEach(c => { link(c.f.key, c.t.key, 'wire', c.i); link(c.t.key, c.f.key, 'wire', c.i); });
+      P.comps.forEach(c => (TYPES[c.type]?.internal || []).forEach(([a, b, k]) => {
+        link(`${c.id}:${a}`, `${c.id}:${b}`, k, null); link(`${c.id}:${b}`, `${c.id}:${a}`, k, null);
+      }));
+      const idOf = key => key.slice(0, key.lastIndexOf(':'));
+      const compOf = key => P.byId.get(idOf(key));
+      const isTerminal = key => { const c = compOf(key); return !!c && (c.type === 'ground' || c.type === 'battery' || c.type === 'trigger_feed'); };
+      function walk(start, skip) {
+        const seen = new Set([start]), st = [start], wires = new Set(), crossed = [], terminals = new Set();
+        while (st.length) {
+          const k = st.pop();
+          if (k !== start && isTerminal(k)) { terminals.add(k); continue; }
+          for (const e of adj.get(k) || []) {
+            if (skip.includes(e.kind)) continue;
+            if (e.kind === 'wire') wires.add(e.wire); else crossed.push({ id: idOf(k), kind: e.kind });
+            if (!seen.has(e.to)) { seen.add(e.to); st.push(e.to); }
+          }
+        }
+        return { wires, crossed, terminals };
+      }
+      const isBatPlus = k => { const c = compOf(k); return c && c.type === 'battery' && k.endsWith(':+'); };
+      const isSource = k => isBatPlus(k) || (compOf(k) && compOf(k).type === 'trigger_feed');
+      const isGround = k => compOf(k) && compOf(k).type === 'ground';
+      const SWITCH_TYPES = ['switch', 'switch_3pos', 'thermal_switch', 'inertia_switch'];
+
+      const batteries = P.comps.filter(c => c.type === 'battery');
+      const loads = P.comps.filter(c => c.type === 'lamp' || c.type === 'motor');
+      const relays = P.comps.filter(c => c.type === 'relay_4pin');
+      const fuses = P.comps.filter(c => c.type === 'fuse');
+      const isolators = P.comps.filter(c => c.type === 'isolator');
+
+      if (!batteries.length && P.comps.length) add('error', 'There is no battery in the design.');
+
+      // --- Loads: supply, fuse, switches, earth
+      const up = new Map();
+      loads.forEach(L => up.set(L.id, { full: walk(`${L.id}:+`, ['load', 'coil']), noFuse: walk(`${L.id}:+`, ['load', 'coil', 'fuse']) }));
+
+      if (loads.length) {
+        section('Every load is wired back to a supply', () => loads.forEach(L => {
+          if (![...up.get(L.id).full.terminals].some(isSource)) add('error', `${L.id} (+) isn't connected to any supply.`, [L.id]);
+        }));
+        section('Every supply path to a load passes through a fuse', () => loads.forEach(L => {
+          const u = up.get(L.id);
+          if ([...u.noFuse.terminals].some(isBatPlus)) add('error', `${L.id} can be fed from battery + without passing through a fuse.`, [L.id, ...u.noFuse.crossed.map(x => x.id)]);
+        }));
+        section('No high-current load is fed through a switch', () => loads.forEach(L => {
+          const I = loadAmps(L);
+          if (I == null) { add('note', `${L.id}: no current rating found (use e.g. "8.3A" or "100W"), so it can't be checked.`, [L.id]); return; }
+          const sw = [...new Set(up.get(L.id).full.crossed.filter(x => x.kind === 'switch').map(x => x.id))].map(id => P.byId.get(id)).filter(c => c && SWITCH_TYPES.includes(c.type));
+          sw.forEach(S => {
+            const sr = parseAmps(S.rating) ?? parseAmps(S.label);
+            if (I > 10) add('error', `${L.id} (~${I.toFixed(1)}A) is fed straight through switch ${S.id}. Switch it with a relay and use the switch on the coil only.`, [L.id, S.id]);
+            else if (I > 5 && (sr == null || sr < I * 1.25)) add('warn', `${L.id} (~${I.toFixed(1)}A) runs through switch ${S.id}, which isn't rated with margin for it.`, [L.id, S.id]);
+          });
+        }));
+        section('Every load has an earth return', () => loads.forEach(L => {
+          const d = walk(`${L.id}:-`, ['load', 'coil', 'contact']);
+          if (![...d.terminals].some(isGround)) add('error', `${L.id} (−) has no path to chassis earth.`, [L.id]);
+        }));
+      }
+
+      // --- Battery negative
+      if (batteries.length) section('Battery negative is tied to chassis earth', () => batteries.forEach(B => {
+        const d = walk(`${B.id}:-`, []);
+        if (![...d.terminals].some(isGround)) add('error', `${B.id} negative isn't connected to chassis earth, so no return current can reach the battery.`, [B.id]);
+      }));
+
+      // --- Relay coils
+      if (relays.length) section('Every relay coil has a supply and an earth', () => relays.forEach(K => {
+        const feed = walk(`${K.id}:86`, ['coil', 'contact', 'load']);
+        const ret = walk(`${K.id}:85`, ['coil', 'contact', 'load']);
+        if (![...feed.terminals].some(isSource)) add('error', `${K.id} coil (pin 86) has no trigger or supply.`, [K.id]);
+        if (![...ret.terminals].some(isGround)) add('error', `${K.id} coil (pin 85) isn't earthed.`, [K.id]);
+        const nf = walk(`${K.id}:86`, ['coil', 'contact', 'load', 'fuse']);
+        if ([...nf.terminals].some(isBatPlus)) add('warn', `${K.id} coil is fed from battery + with no fuse in its trigger wire.`, [K.id, ...nf.crossed.map(x => x.id)]);
+      }));
+
+      // --- Fuses: rating vs load vs cable
+      fuses.forEach(F => {
+        const rating = parseAmps(F.rating) ?? parseAmps(F.label);
+        const d = walk(`${F.id}:OUT`, ['fuse']);
+        const downLoads = [...new Set(d.crossed.filter(x => x.kind === 'load').map(x => x.id))].map(id => P.byId.get(id));
+        const amps = downLoads.map(loadAmps);
+        const total = amps.reduce((a, b) => a + (b || 0), 0);
+        const refsBase = [F.id];
+        if (rating == null) { add('warn', `${F.id}: can't read a fuse rating (put e.g. "20A" in the rating).`, refsBase); return; }
+        const feedsCoil = d.crossed.some(x => x.kind === 'coil');
+        if (!downLoads.length && !feedsCoil) add('note', `${F.id} (${rating}A) doesn't protect any lamp or motor I can identify.`, refsBase);
+        else if (amps.some(a => a == null)) add('note', `${F.id}: some loads downstream have no current rating, so the fuse size can't be fully checked.`, [...refsBase, ...downLoads.map(c => c.id)]);
+        if (total > rating) add('error', `${F.id} (${rating}A) is smaller than the ~${total.toFixed(1)}A it feeds and will blow.`, [...refsBase, ...downLoads.map(c => c.id)]);
+        else if (total > 0.8 * rating) add('note', `${F.id}: continuous load is ${Math.round(100 * total / rating)}% of the ${rating}A fuse (guideline is ≤80%; halogen switch-on surge is brief, but consider the next size up if cable allows).`, refsBase);
+
+        const under = [];
+        d.wires.forEach(wi => {
+          const c = P.conns[wi]; const g = parseFloat(c.raw.gauge_mm2);
+          if (!isFinite(g) || g <= 0) { add('error', `Wire ${wi + 1} (${c.raw.from} → ${c.raw.to}) has no valid gauge.`, [c.f.comp.id, c.t.comp.id]); return; }
+          const a = ampacityFor(g);
+          if (a != null && a < rating) under.push({ c, g, a });
+        });
+        if (under.length) {
+          const list = under.slice(0, 3).map(u => `${u.c.raw.from}→${u.c.raw.to} ${u.g}mm² (≈${u.a}A)`).join(', ') + (under.length > 3 ? ` +${under.length - 3} more` : '');
+          add('error', `${F.id} (${rating}A) is bigger than the cable it protects: ${list}. Use a smaller fuse or a heavier cable.`, [F.id, ...under.flatMap(u => [u.c.f.comp.id, u.c.t.comp.id])]);
+        }
+      });
+      if (fuses.length && !issues.some(i => i.sev === 'error' && /fuse|cable/.test(i.msg))) passes.push('Fuse ratings suit their loads and the cable they protect');
+
+      // --- Isolator
+      if (batteries.length) {
+        if (!isolators.length) add('warn', 'No master isolator in the design. Most competition cars need one that cuts every circuit; check the Blue Book for your class. Try the "Master Isolator" quick-add.');
+        else section('The master isolator interrupts every load', () => {
+          const negIso = batteries.some(B => walk(`${B.id}:-`, []).crossed.some(x => x.kind === 'isolator'));
+          if (!negIso) loads.forEach(L => {
+            if (!up.get(L.id).full.crossed.some(x => x.kind === 'isolator')) add('warn', `${L.id} would stay live with the isolator off (isolator isn't in its supply or the battery negative).`, [L.id, ...isolators.map(i => i.id)]);
+          });
+        });
+      }
+
+      // --- Unconnected pins
+      section('No pins left floating', () => {
+        const used = new Set();
+        P.conns.filter(c => c.ok).forEach(c => { used.add(c.f.key); used.add(c.t.key); });
+        P.comps.forEach(c => {
+          const miss = Object.keys(pinDefsFor(c)).filter(p => !used.has(`${c.id}:${p}`));
+          if (miss.length) add('warn', `${c.id}: pin${miss.length > 1 ? 's' : ''} ${miss.join(', ')} not connected.`, [c.id]);
+        });
+      });
+
+      const order = { error: 0, warn: 1, note: 2 };
+      issues.sort((a, b) => order[a.sev] - order[b.sev]);
+      return { issues, passes };
+    }
+
+    // ===========================================================================
+    // AUTO BILL OF MATERIALS
+    // ===========================================================================
+    function buildBom(n, runLen) {
+      const P = prepare(n);
+      const rows = [];
+      const wires = new Map();
+      P.conns.filter(c => c.ok).forEach(c => {
+        const g = String(c.raw.gauge_mm2 ?? '?'), col = String(c.raw.wire_color || 'unspecified');
+        const k = `${g}|${col}`;
+        const w = wires.get(k) || { g, col, n: 0, len: 0 };
+        w.n++; w.len += Number(c.raw.length_m) > 0 ? Number(c.raw.length_m) : runLen;
+        wires.set(k, w);
+      });
+      [...wires.values()].sort((a, b) => parseFloat(b.g) - parseFloat(a.g)).forEach(w => {
+        const m = Math.ceil(w.len * 1.2 * 2) / 2;
+        const thin = parseFloat(w.g) <= 6 ? 'thinwall ' : '';
+        rows.push({ item: `${w.g} mm² ${thin}cable, ${w.col}`, qty: `${m.toFixed(1)} m`, notes: `${w.n} run${w.n > 1 ? 's' : ''}, incl. 20% spare` });
+      });
+      const group = (type, fn) => {
+        const m = new Map();
+        P.comps.filter(c => c.type === type).forEach(c => { const r = fn(c); m.set(r.item, { ...r, qty: (m.get(r.item)?.qty || 0) + 1 }); });
+        m.forEach(r => rows.push(r));
+      };
+      group('fuse', c => ({ item: `Blade fuse ${parseAmps(c.rating) ?? parseAmps(c.label) ?? '?'}A + inline holder`, notes: `${c.id}: mount close to the battery positive` }));
+      group('relay_4pin', c => ({ item: `${c.rating || '40A'} 4-pin relay + base`, notes: `${c.id}: sealed automotive type` }));
+      group('switch', c => ({ item: `${c.label || 'Switch'}`, notes: `${c.id}: relay coil only` }));
+      group('switch_3pos', c => ({ item: `${c.label || '3-position switch'}`, notes: `${c.id}: Off / On / Auto` }));
+      group('thermal_switch', c => ({ item: `${c.label || 'Thermostatic switch'}`, notes: `${c.id}` }));
+      group('inertia_switch', c => ({ item: `${c.label || 'Inertia cutoff switch'}`, notes: `${c.id}` }));
+      group('isolator', c => ({ item: `${c.label || 'Master isolator'}`, notes: `${c.id}: check class requirements` }));
+      group('lamp', c => ({ item: `${c.label || 'Lamp'}`, notes: `${c.id}${c.rating ? ' • ' + c.rating : ''}` }));
+      group('motor', c => ({ item: `${c.label || 'Motor / pump / fan'}`, notes: `${c.id}${c.rating ? ' • ' + c.rating : ''}` }));
+      group('trigger_feed', c => ({ item: 'Add-a-circuit or T-tap for existing feed', notes: `${c.id}: ${c.label || 'tap into OEM wire'}` }));
+      group('ground', c => ({ item: `Earth ring terminals + star washers`, notes: `${c.id}: bare, clean metal; dielectric grease` }));
+      const ends = P.conns.filter(c => c.ok).length * 2;
+      if (ends) rows.push({ item: 'Insulated crimp terminals (assorted)', qty: String(ends), notes: 'Adhesive-lined heat-shrink recommended' });
+      return rows;
+    }
+
+    // ===========================================================================
+    // RENDERER
+    // ===========================================================================
+    const rectHitsSeg = (r, s) => s.h
+      ? s.y1 > r.y1 && s.y1 < r.y2 && s.x2 > r.x1 && s.x1 < r.x2
+      : s.x1 > r.x1 && s.x1 < r.x2 && s.y2 > r.y1 && s.y1 < r.y2;
+    function segRel(a, b) {
+      if (a.h && b.h) return Math.abs(a.y1 - b.y1) < 5 && Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1) > 3 ? 'overlap' : null;
+      if (!a.h && !b.h) return Math.abs(a.x1 - b.x1) < 5 && Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1) > 3 ? 'overlap' : null;
+      const h = a.h ? a : b, v = a.h ? b : a;
+      return (v.x1 > h.x1 + 1 && v.x1 < h.x2 - 1 && h.y1 > v.y1 + 1 && h.y1 < v.y2 - 1) ? 'cross' : null;
+    }
+    function toSegs(pts) {
+      const out = [];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
+        if (ax === bx && ay === by) continue;
+        out.push({ x1: Math.min(ax, bx), x2: Math.max(ax, bx), y1: Math.min(ay, by), y2: Math.max(ay, by), h: ay === by });
+      }
+      return out;
+    }
+    function costPath(pts, ctx) {
+      const ss = toSegs(pts);
+      let cost = 0;
+      ss.forEach((s, i) => {
+        cost += ((s.x2 - s.x1) + (s.y2 - s.y1)) * 0.3 + 4;
+        for (const r of ctx.rects) {
+          if ((i === 0 && r.comp === ctx.startId) || (i === ss.length - 1 && r.comp === ctx.endId)) continue;
+          if (rectHitsSeg(r, s)) cost += 400;
+        }
+        for (const p of ctx.placed) {
+          if (p.pins.some(k => ctx.pins.includes(k))) continue;
+          const rel = segRel(s, p);
+          if (rel === 'overlap') cost += 300; else if (rel === 'cross') cost += 20;
+        }
+      });
+      return cost;
+    }
+    function route(s, e, ctx) {
+      const cands = [];
+      const facing = (s.dir === 1 && e.dir === -1 && s.x < e.x) || (s.dir === -1 && e.dir === 1 && s.x > e.x);
+      const mid = (s.x + e.x) / 2;
+      if (facing) {
+        if (Math.abs(s.y - e.y) < 1) cands.push([[s.x, s.y], [e.x, e.y]]);
+        else for (let mx = Math.min(s.x, e.x) + 14; mx <= Math.max(s.x, e.x) - 14; mx += 6)
+          cands.push([[s.x, s.y], [mx, s.y], [mx, e.y], [e.x, e.y]]);
+      }
+      for (const ds of [16, 30, 44, 58]) for (const de of [16, 30, 44, 58]) {
+        const sx = s.x + s.dir * ds, ex = e.x + e.dir * de;
+        for (let cy = Math.min(s.y, e.y) - 90; cy <= Math.max(s.y, e.y) + 90; cy += 8)
+          cands.push([[s.x, s.y], [sx, s.y], [sx, cy], [ex, cy], [ex, e.y], [e.x, e.y]]);
+      }
+      let best = null, bc = Infinity;
+      for (const c of cands) {
+        let k = costPath(c, ctx);
+        if (c.length === 4) k += Math.abs(c[1][0] - mid) * 0.05;
+        if (k < bc) { bc = k; best = c; }
+      }
+      return best;
+    }
+
+    function T(x, y, txt, fill, size, weight, font, anchor) {
+      return `<text x="${x}" y="${y}" text-anchor="${anchor || 'middle'}" fill="${fill}" font-family="${font}" font-size="${size}" font-weight="${weight}">${txt}</text>`;
+    }
+
+    function drawSwitchBase(x, y, id, label, P, accent, badge, three) {
+      let s = `<rect x="${x - 34}" y="${y - 20}" width="68" height="40" rx="6" fill="${P.panel}" stroke="${accent}" stroke-width="2" />`;
+      if (three) {
+        s += `<line x1="${x - 34}" y1="${y}" x2="${x - 19}" y2="${y}" stroke="${accent}" stroke-width="2" />
+              <line x1="${x + 19}" y1="${y - 10}" x2="${x + 34}" y2="${y - 10}" stroke="${accent}" stroke-width="2" />
+              <line x1="${x + 19}" y1="${y + 10}" x2="${x + 34}" y2="${y + 10}" stroke="${accent}" stroke-width="2" />
+              <circle cx="${x - 16}" cy="${y}" r="3.2" fill="${P.panel}" stroke="${accent}" stroke-width="2" />
+              <circle cx="${x + 16}" cy="${y - 10}" r="3.2" fill="${P.panel}" stroke="${accent}" stroke-width="2" />
+              <circle cx="${x + 16}" cy="${y + 10}" r="3.2" fill="${P.panel}" stroke="${accent}" stroke-width="2" />
+              <line x1="${x - 14}" y1="${y - 1}" x2="${x + 13}" y2="${y - 9}" stroke="${P.relay}" stroke-width="2.4" stroke-linecap="round" />
+              ${T(x + 26, y - 13, 'ON', P.dim, 6.5, 600, MONO)}${T(x + 26, y + 18, 'AUTO', P.dim, 6.5, 600, MONO)}`;
+      } else {
+        s += `<line x1="${x - 34}" y1="${y}" x2="${x - 19}" y2="${y}" stroke="${accent}" stroke-width="2" />
+              <line x1="${x + 19}" y1="${y}" x2="${x + 34}" y2="${y}" stroke="${accent}" stroke-width="2" />
+              <circle cx="${x - 16}" cy="${y}" r="3.2" fill="${P.panel}" stroke="${accent}" stroke-width="2" />
+              <circle cx="${x + 16}" cy="${y}" r="3.2" fill="${P.panel}" stroke="${accent}" stroke-width="2" />
+              <line x1="${x - 14}" y1="${y - 1}" x2="${x + 12}" y2="${y - 12}" stroke="${P.relay}" stroke-width="2.4" stroke-linecap="round" />`;
+        if (badge) s += T(x, y + 15, badge, accent, 6.5, 700, MONO);
+      }
+      s += T(x, y - 28, id, accent, 10, 700, MONO) + T(x, y + 34, label, P.ink, 10, 400, SANS);
+      return s;
+    }
+
+    function drawComponentSymbol(comp, x, y, P, gcount) {
+      const id = escapeXml(comp.id), label = escapeXml(comp.label), rating = escapeXml(comp.rating || '');
+      switch (comp.type) {
+        case 'battery':
+          return `<rect x="${x - 36}" y="${y - 28}" width="72" height="56" rx="6" fill="${P.panel}" stroke="${P.power}" stroke-width="2" />
+            <line x1="${x - 16}" y1="${y - 8}" x2="${x + 16}" y2="${y - 8}" stroke="${P.ink2}" stroke-width="2.5" />
+            <line x1="${x - 8}" y1="${y + 2}" x2="${x + 8}" y2="${y + 2}" stroke="${P.power}" stroke-width="2.5" />
+            ${T(x + 26, y - 12, '+', P.power, 11, 700, MONO)}${T(x + 26, y + 20, '−', P.ground, 11, 700, MONO)}
+            ${T(x, y - 36, id + (rating ? ` (${rating})` : ''), P.power, 10, 700, MONO)}${T(x, y + 42, label, P.ink, 10, 500, SANS)}`;
+        case 'fuse':
+          return `<rect x="${x - 34}" y="${y - 16}" width="68" height="32" rx="5" fill="${P.panel}" stroke="${P.power}" stroke-width="2" />
+            <path d="M ${x - 26} ${y} H ${x - 14} C ${x - 10} ${y - 9}, ${x - 2} ${y - 9}, ${x} ${y} C ${x + 2} ${y + 9}, ${x + 10} ${y + 9}, ${x + 14} ${y} H ${x + 26}" fill="none" stroke="${P.load}" stroke-width="2" stroke-linecap="round" />
+            ${T(x, y - 24, id + (rating ? ` (${rating})` : ''), P.power, 10, 700, MONO)}${T(x, y + 30, label, P.ink, 10, 400, SANS)}`;
+        case 'trigger_feed':
+          return `<polygon points="${x - 30},${y - 16} ${x + 18},${y - 16} ${x + 32},${y} ${x + 18},${y + 16} ${x - 30},${y + 16}" fill="${P.panel}" stroke="${P.control}" stroke-width="2" />
+            ${T(x - 4, y + 3.5, '12V TRIG', P.control, 9, 700, MONO)}${T(x, y - 24, id, P.control, 10, 700, MONO)}${T(x, y + 30, label, P.ink, 10, 400, SANS)}`;
+        case 'switch':         return drawSwitchBase(x, y, id, label, P, P.control, '', false);
+        case 'switch_3pos':    return drawSwitchBase(x, y, id, label, P, P.control, '', true);
+        case 'thermal_switch': return drawSwitchBase(x, y, id, label, P, P.control, 'THERMO', false);
+        case 'inertia_switch': return drawSwitchBase(x, y, id, label, P, P.control, 'INERTIA', false);
+        case 'isolator':       return drawSwitchBase(x, y, id, label, P, P.power, 'MASTER', false);
+        case 'relay_4pin':
+          return `<rect x="${x - 52}" y="${y - 46}" width="104" height="92" rx="8" fill="${P.panel}" stroke="${P.relay}" stroke-width="2.2" />
+            ${T(x - 44, y - 28, '30', P.power, 10, 700, MONO, 'start')}${T(x + 44, y - 28, '87', P.load, 10, 700, MONO, 'end')}
+            ${T(x - 42, y + 36, '86', P.control, 10, 700, MONO, 'start')}${T(x + 42, y + 36, '85', P.ground, 10, 700, MONO, 'end')}
+            <line x1="${x - 52}" y1="${y - 24}" x2="${x - 8}" y2="${y - 24}" stroke="${P.ink2}" stroke-width="2" />
+            <line x1="${x + 8}" y1="${y - 24}" x2="${x + 52}" y2="${y - 24}" stroke="${P.ink2}" stroke-width="2" />
+            <line x1="${x - 8}" y1="${y - 24}" x2="${x + 7}" y2="${y - 34}" stroke="${P.relay}" stroke-width="2.2" stroke-linecap="round" />
+            <line x1="${x - 52}" y1="${y + 24}" x2="${x - 16}" y2="${y + 24}" stroke="${P.control}" stroke-width="1.8" />
+            <line x1="${x + 16}" y1="${y + 24}" x2="${x + 52}" y2="${y + 24}" stroke="${P.control}" stroke-width="1.8" />
+            <rect x="${x - 16}" y="${y + 16}" width="32" height="16" rx="2" fill="${P.panel}" stroke="${P.control}" stroke-width="1.8" />
+            <line x1="${x - 16}" y1="${y + 24}" x2="${x + 16}" y2="${y + 24}" stroke="${P.control}" stroke-width="1.2" stroke-dasharray="3 2" />
+            <line x1="${x}" y1="${y - 18}" x2="${x}" y2="${y + 14}" stroke="${P.dim}" stroke-width="1.2" stroke-dasharray="3 3" />
+            ${T(x, y - 54, id + (rating ? ` • ${rating}` : ''), P.relay, 11, 700, MONO)}${T(x, y + 62, label, P.ink, 10.5, 600, SANS)}`;
+        case 'lamp':
+          return `<circle cx="${x}" cy="${y}" r="28" fill="${P.panel}" stroke="${P.load}" stroke-width="2.2" />
+            <line x1="${x - 15}" y1="${y - 15}" x2="${x + 15}" y2="${y + 15}" stroke="${P.load}" stroke-width="2" />
+            <line x1="${x + 15}" y1="${y - 15}" x2="${x - 15}" y2="${y + 15}" stroke="${P.load}" stroke-width="2" />
+            ${T(x - 20, y + 4, '+', P.load, 9, 700, MONO)}${T(x + 20, y + 4, '−', P.ground, 9, 700, MONO)}
+            ${T(x, y - 36, id + (rating ? ` (${rating})` : ''), P.load, 10, 700, MONO)}${T(x, y + 42, label, P.ink, 10, 400, SANS)}`;
+        case 'motor':
+          return `<circle cx="${x}" cy="${y}" r="28" fill="${P.panel}" stroke="${P.load}" stroke-width="2.2" />
+            ${T(x, y + 8, 'M', P.load, 22, 700, MONO)}
+            ${T(x - 21, y - 4, '+', P.load, 9, 700, MONO)}${T(x + 21, y - 4, '−', P.ground, 9, 700, MONO)}
+            ${T(x, y - 36, id + (rating ? ` (${rating})` : ''), P.load, 10, 700, MONO)}${T(x, y + 42, label, P.ink, 10, 400, SANS)}`;
+        case 'ground':
+          return `<rect x="${x - 26}" y="${y - 24}" width="52" height="48" rx="6" fill="${P.panel}" stroke="${P.ground}" stroke-width="1.8" />
+            <line x1="${x}" y1="${y - 14}" x2="${x}" y2="${y + 2}" stroke="${P.ink}" stroke-width="2" />
+            <line x1="${x - 15}" y1="${y + 2}" x2="${x + 15}" y2="${y + 2}" stroke="${P.ink}" stroke-width="2.2" />
+            <line x1="${x - 10}" y1="${y + 8}" x2="${x + 10}" y2="${y + 8}" stroke="${P.ground}" stroke-width="2" />
+            <line x1="${x - 5}" y1="${y + 14}" x2="${x + 5}" y2="${y + 14}" stroke="${P.dim}" stroke-width="1.8" />
+            ${T(x, y - 32, id, P.ground, 10, 700, MONO)}${T(x, y + 38, label, P.ink, 10, 400, SANS)}
+            ${T(x, y + 50, `${gcount || 0} earth termination${gcount === 1 ? '' : 's'}`, P.dim, 8, 400, MONO)}`;
+        default:
+          return `<rect x="${x - 36}" y="${y - 22}" width="72" height="44" rx="6" fill="${P.panel}" stroke="${P.dim}" stroke-width="2" />
+            ${T(x, y + 4, id, P.ink, 9, 400, MONO)}${T(x, y + 36, label, P.dim, 10, 400, SANS)}`;
+      }
+    }
+
+    function buildSchematic(n, P, opts = {}) {
+      const prep = prepare(n);
+      const lanes = {}; LANES.forEach(l => lanes[l] = []);
+      prep.comps.forEach(c => lanes[LANES.includes(c.lane) ? c.lane : 'center'].push(c));
+      const maxItems = Math.max(1, ...LANES.map(l => lanes[l].length));
+      const W = 1000;
+      const bodyH = Math.max(520, 200 + maxItems * 130);
+      const H = bodyH + (opts.titleBlock ? 52 : 0);
+      const top = 115, bot = bodyH - 110;
+
+      const pos = {};
+      LANES.forEach(l => lanes[l].forEach((c, i, a) => {
+        pos[c.id] = { x: LANE_X[l], y: a.length === 1 ? Math.round(bodyH / 2) : Math.round(top + i * (bot - top) / (a.length - 1)) };
+      }));
+
+      // obstacle rectangles (symbol + its two text labels)
+      const rects = [];
+      prep.comps.forEach(c => {
+        const b = (TYPES[c.type] || {}).box || GENERIC_BOX, { x, y } = pos[c.id];
+        const idw = (String(c.id).length + (c.rating ? String(c.rating).length + 3 : 0)) * 6.4 + 8;
+        const lw = String(c.label || '').length * 5.6 + 8;
+        rects.push({ comp: c.id, x1: x - b.hw - 5, y1: y - b.hu - 5, x2: x + b.hw + 5, y2: y + b.hd + 5 });
+        if (b.ty) rects.push({ comp: c.id, x1: x - idw / 2, y1: y - b.ty - 10, x2: x + idw / 2, y2: y - b.ty + 3 });
+        rects.push({ comp: c.id, x1: x - lw / 2, y1: y + b.by - 10, x2: x + lw / 2, y2: y + b.by + 4 });
+      });
+
+      const pinPt = e => ({ x: pos[e.comp.id].x + e.def.dx, y: pos[e.comp.id].y + e.def.dy, dir: e.def.dir, key: e.key, id: e.comp.id });
+      const placed = [], labelRects = [], gcount = {}, pinUse = {};
+      const wiresSvg = [], labelsSvg = [], dotsSvg = [];
+      const actual = !!opts.actual;
+
+      prep.conns.filter(c => c.ok).forEach(c => {
+        const fc = c.f.comp, tc = c.t.comp;
+        const gEnd = tc.type === 'ground' && fc.type !== 'ground' ? 't' : (fc.type === 'ground' && tc.type !== 'ground' ? 'f' : null);
+        let pts, gAt = null;
+        if (gEnd) {
+          const p = pinPt(gEnd === 't' ? c.f : c.t), gid = (gEnd === 't' ? tc : fc).id;
+          gcount[gid] = (gcount[gid] || 0) + 1;
+          pts = [[p.x, p.y], [p.x + p.dir * 46, p.y], [p.x + p.dir * 46, p.y + 38]];
+          gAt = { x: p.x + p.dir * 46, y: p.y + 38, id: gid };
+        } else {
+          const s = pinPt(c.f), e = pinPt(c.t);
+          pts = route(s, e, { rects, placed, pins: [c.f.key, c.t.key], startId: s.id, endId: e.id });
+        }
+        toSegs(pts).forEach(sg => placed.push({ ...sg, pins: [c.f.key, c.t.key] }));
+        pinUse[c.f.key] = (pinUse[c.f.key] || 0) + 1; pinUse[c.t.key] = (pinUse[c.t.key] || 0) + 1;
+
+        const circ = CIRCUITS.includes(c.raw.circuit) ? c.raw.circuit : 'ground';
+        const circCol = P[circ];
+        const wc = parseWireColor(c.raw.wire_color);
+        let stroke = circCol, casing = P.halo, sw = 2.2, cw = 5.5, tracer = null;
+        if (actual && wc.base) {
+          stroke = wc.base; sw = 2.4; cw = 5.2; tracer = wc.tracer;
+          casing = luminance(stroke) < 0.2 ? '#9ca3af' : '#0b0b0b';
+        }
+        const d = 'M ' + pts.map(p => p.join(' ')).join(' L ');
+        let g = `<path d="${d}" fill="none" stroke="${casing}" stroke-width="${cw}" stroke-linejoin="round" stroke-linecap="round" />
+                 <path d="${d}" fill="none" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round" />`;
+        if (tracer) g += `<path d="${d}" fill="none" stroke="${tracer}" stroke-width="${sw}" stroke-dasharray="7 7" stroke-linejoin="round" />`;
+        if (gAt) {
+          const { x: gx, y: gy } = gAt;
+          g += `<line x1="${gx - 10}" y1="${gy}" x2="${gx + 10}" y2="${gy}" stroke="${P.ground}" stroke-width="2.2" />
+                <line x1="${gx - 6.5}" y1="${gy + 4.5}" x2="${gx + 6.5}" y2="${gy + 4.5}" stroke="${P.ground}" stroke-width="2.2" />
+                <line x1="${gx - 3}" y1="${gy + 9}" x2="${gx + 3}" y2="${gy + 9}" stroke="${P.ground}" stroke-width="2.2" />
+                ${T(gx, gy + 21, escapeXml(gAt.id), P.dim, 7.5, 600, MONO)}`;
+        }
+        wiresSvg.push(`<g>${g}</g>`);
+
+        // label: longest segment first, try a few positions, avoid parts and other labels
+        const text = `${c.raw.gauge_mm2 ?? '?'}mm² ${c.raw.wire_color || ''}`.trim();
+        const lw = text.length * 5.3 + 8, lh = 13;
+        const segs = toSegs(pts).sort((a, b) => ((b.x2 - b.x1) + (b.y2 - b.y1)) - ((a.x2 - a.x1) + (a.y2 - a.y1)));
+        let chosen = null;
+        outer: for (const sg of segs) {
+          for (const t of [0.5, 0.33, 0.67, 0.2, 0.8]) {
+            const cx = sg.h ? sg.x1 + t * (sg.x2 - sg.x1) : sg.x1 + 8 + lw / 2;
+            const cy = sg.h ? sg.y1 - 9 : sg.y1 + t * (sg.y2 - sg.y1);
+            const r = { x1: cx - lw / 2, y1: cy - lh / 2 - 1, x2: cx + lw / 2, y2: cy + lh / 2 - 1 };
+            const hit = rects.some(q => r.x1 < q.x2 && r.x2 > q.x1 && r.y1 < q.y2 && r.y2 > q.y1) ||
+                        labelRects.some(q => r.x1 < q.x2 + 2 && r.x2 > q.x1 - 2 && r.y1 < q.y2 + 1 && r.y2 > q.y1 - 1);
+            if (!chosen) chosen = { cx, cy, r };
+            if (!hit) { chosen = { cx, cy, r }; break outer; }
+          }
+        }
+        if (chosen) {
+          labelRects.push(chosen.r);
+          labelsSvg.push(`<rect x="${chosen.r.x1}" y="${chosen.r.y1}" width="${lw}" height="${lh}" rx="3" fill="${P.labelBg}" fill-opacity="0.94" stroke="${circCol}" stroke-opacity="0.4" stroke-width="0.7" />` +
+                         T(chosen.cx, chosen.cy + 2.5, escapeXml(text), circCol, 8.5, 500, MONO));
+        }
+      });
+
+      // dots on every used pin (bigger where wires join)
+      Object.entries(pinUse).forEach(([k, cnt]) => {
+        const e = resolveEnd(prep.byId, k); if (!e.ok) return;
+        const p = pinPt(e);
+        dotsSvg.push(`<circle cx="${p.x}" cy="${p.y}" r="${cnt > 1 ? 4.5 : 3}" fill="${P.ink2}" stroke="${P.bg}" stroke-width="1" />`);
+      });
+
+      const parts = [];
+      LANE_HEAD.forEach(([key, name, colKey]) => {
+        const x = LANE_X[key], col = P[colKey];
+        parts.push(`<line x1="${x}" y1="42" x2="${x}" y2="${bodyH - 20}" stroke="${col}" stroke-opacity="${P.guide}" stroke-dasharray="4 6" stroke-width="1" />` +
+                   T(x, 28, name, col, 10, 600, MONO));
+      });
+      parts.push(...wiresSvg);
+      prep.comps.forEach(c => {
+        const { x, y } = pos[c.id];
+        const sym = drawComponentSymbol(c, x, y, P, gcount[c.id]);
+        parts.push(opts.interactive
+          ? `<g class="comp-node ${c.id === opts.selected ? 'selected' : ''}" data-comp-id="${escapeXml(c.id)}">${sym}</g>`
+          : `<g>${sym}</g>`);
+      });
+      parts.push(...labelsSvg, ...dotsSvg);
+
+      if (opts.titleBlock) {
+        const date = new Date().toLocaleDateString('en-GB');
+        const y0 = bodyH + 4;
+        parts.push(`<line x1="20" y1="${y0}" x2="${W - 20}" y2="${y0}" stroke="${P.dim}" stroke-width="1" />` +
+          T(24, y0 + 18, escapeXml(n.title || 'Motorsport schematic'), P.ink2, 12, 700, SANS, 'start') +
+          T(W - 24, y0 + 18, `${escapeXml(n.system_voltage ?? 12.6)}V DC  •  drawn ${date}`, P.dim, 10, 400, MONO, 'end') +
+          T(24, y0 + 36, 'DRAFT: verify against the current Motorsport UK Blue Book and your cable supplier data before fitting.', P.dim, 9, 400, SANS, 'start'));
+      }
+      const bg = opts.background ? `<rect x="0" y="0" width="${W}" height="${H}" fill="${P.bg}" />` : '';
+      return { inner: bg + parts.join('\n'), width: W, height: H };
+    }
+
+    function svgDocument(n, P, opts) {
+      const b = buildSchematic(n, P, opts);
+      return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${b.width} ${b.height}" width="${b.width}" height="${b.height}">\n${b.inner}\n</svg>`;
+    }
+
+    // ===========================================================================
+    // DEFAULT PRESET (passes every check except one informational note)
+    // ===========================================================================
+    const DEFAULT_NETLIST = {
+      title: 'Two Auxiliary Spotlights (Main-Beam Triggered)',
+      system_voltage: 12.6,
+      assumptions: [
+        'Two 100W halogen lamps: about 8.3A each, 16.7A combined at 12V.',
+        'Each wire run is under 3 m, in UK thinwall automotive cable (mm²).',
+        'Supply is 12.6V static, about 14.2V with the alternator charging.',
+        'The 20A fuse is sized to the 2.5 mm² lamp feeds, which are the weakest cable it protects.',
+        'The isolator sits in the battery negative, so it also drops the relay supply.'
+      ],
+      warnings: [
+        'Road use: check the current Road Vehicles Lighting Regulations for how driving lamps must be fitted and wired.',
+        'Competition use: check the current Motorsport UK Blue Book for lighting and isolator requirements for your class.',
+        'Mount the fuse holder as close to the battery positive terminal as practical.',
+        'Never run lamp current through the cockpit toggle. It switches the relay coil only.',
+        'Earth stud: bare clean metal, star washer, dielectric grease.'
+      ],
+      components: [
+        { id: 'BAT1',  type: 'battery',      label: '12V Battery',             lane: 'power',   rating: '12.6V', pins: ['+', '-'] },
+        { id: 'F1',    type: 'fuse',         label: '20A Blade Fuse',          lane: 'power',   rating: '20A',   pins: ['IN', 'OUT'] },
+        { id: 'ISO1',  type: 'isolator',     label: 'Master Isolator (-ve)',   lane: 'power',   rating: 'Master', pins: ['IN', 'OUT'] },
+        { id: 'TRIG1', type: 'trigger_feed', label: 'Main Beam Feed (OEM)',    lane: 'control', rating: '12V',   pins: ['OUT'] },
+        { id: 'SW1',   type: 'switch',       label: 'Cockpit Toggle (SPST)',   lane: 'control', rating: '10A',   pins: ['IN', 'OUT'] },
+        { id: 'K1',    type: 'relay_4pin',   label: '40A 12V Relay',           lane: 'center',  rating: '40A',   pins: ['30', '85', '86', '87'] },
+        { id: 'L1',    type: 'lamp',         label: 'Spotlight Left (100W)',   lane: 'load',    rating: '8.3A',  pins: ['+', '-'] },
+        { id: 'L2',    type: 'lamp',         label: 'Spotlight Right (100W)',  lane: 'load',    rating: '8.3A',  pins: ['+', '-'] },
+        { id: 'GND1',  type: 'ground',       label: 'Chassis Earth Stud',      lane: 'ground',  rating: 'M8',    pins: ['GND'] }
+      ],
+      connections: [
+        { from: 'BAT1:+',   to: 'F1:IN',    wire_color: 'Red',        gauge_mm2: '4',   circuit: 'power' },
+        { from: 'F1:OUT',   to: 'K1:30',    wire_color: 'Red',        gauge_mm2: '4',   circuit: 'power' },
+        { from: 'BAT1:-',   to: 'ISO1:IN',  wire_color: 'Black',      gauge_mm2: '25',  circuit: 'ground' },
+        { from: 'ISO1:OUT', to: 'GND1:GND', wire_color: 'Black',      gauge_mm2: '25',  circuit: 'ground' },
+        { from: 'TRIG1:OUT', to: 'SW1:IN',  wire_color: 'Blue/White', gauge_mm2: '0.5', circuit: 'control' },
+        { from: 'SW1:OUT',  to: 'K1:86',    wire_color: 'Blue',       gauge_mm2: '0.5', circuit: 'control' },
+        { from: 'K1:85',    to: 'GND1:GND', wire_color: 'Black',      gauge_mm2: '0.5', circuit: 'control' },
+        { from: 'K1:87',    to: 'L1:+',     wire_color: 'Yellow',     gauge_mm2: '2.5', circuit: 'load' },
+        { from: 'K1:87',    to: 'L2:+',     wire_color: 'Yellow',     gauge_mm2: '2.5', circuit: 'load' },
+        { from: 'L1:-',     to: 'GND1:GND', wire_color: 'Black',      gauge_mm2: '2.5', circuit: 'ground' },
+        { from: 'L2:-',     to: 'GND1:GND', wire_color: 'Black',      gauge_mm2: '2.5', circuit: 'ground' }
+      ]
+    };
+
+    // ===========================================================================
+    // GEMINI: schema + prompts
+    // ===========================================================================
+    const RESPONSE_SCHEMA = {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING' },
+        system_voltage: { type: 'NUMBER' },
+        assumptions: { type: 'ARRAY', items: { type: 'STRING' } },
+        warnings: { type: 'ARRAY', items: { type: 'STRING' } },
+        components: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
+          id: { type: 'STRING' },
+          type: { type: 'STRING', enum: Object.keys(TYPES) },
+          label: { type: 'STRING' },
+          lane: { type: 'STRING', enum: LANES },
+          rating: { type: 'STRING' },
+          pins: { type: 'ARRAY', items: { type: 'STRING' } },
+        }, required: ['id', 'type', 'label', 'lane', 'rating', 'pins'] } },
+        connections: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
+          from: { type: 'STRING' }, to: { type: 'STRING' },
+          wire_color: { type: 'STRING' }, gauge_mm2: { type: 'STRING' },
+          circuit: { type: 'STRING', enum: CIRCUITS },
+        }, required: ['from', 'to', 'wire_color', 'gauge_mm2', 'circuit'] } },
+      },
+      required: ['title', 'system_voltage', 'assumptions', 'warnings', 'components', 'connections'],
+    };
+
+    function buildSystemInstruction() {
+      const pins = Object.entries(TYPES).map(([t, d]) => `- ${t}: pins ${Object.keys(d.pins).map(p => `"${p}"`).join(', ')}`).join('\n');
+      const amp = AMPACITY.map(([s, a]) => `${s}mm²=${a}A`).join(', ');
+      return `You are an expert motorsport electrical engineer. You draft clean, reliable, scrutineering-safe 12V DC automotive wiring as a JSON netlist (schematic style, not loom routing). A rule-based checker audits your output afterwards, so follow these rules exactly.
+
+COMPONENT TYPES AND THEIR EXACT PIN NAMES (connections must use "ID:PIN" with these exact ASCII pin names):
+${pins}
+
+LANES: power (battery, isolator, fuses), control (trigger feeds, switches, thermostats), center (relays), load (lamps, motors), ground (earth studs).
+CIRCUITS for each connection: power, control, load, ground.
+
+ELECTRICAL RULES
+1. Switch every high-current load (anything over about 5A) with a 4-pin relay: 30 = fused supply, 87 = output to load, 86 = coil trigger, 85 = coil earth. Never pass load current through a switch; switches only feed relay coils.
+2. Every battery supply passes through a fuse before relay pin 30. Choose the fuse so the load is at most 80% of its rating AND the fuse rating does not exceed the ampacity of the thinnest cable downstream of it (planning ampacities: ${amp}). If those conflict, use heavier cable for the downstream runs.
+3. Connect battery "-" to the chassis earth stud, normally through a master isolator in the battery negative (BAT:- to isolator IN, isolator OUT to the ground component) unless the user says otherwise.
+4. Every load "-" pin and every relay pin 85 connects to a ground component's "GND" pin.
+5. Use "motor" for pumps and fans, "thermal_switch" for thermostats, "inertia_switch" for inertia cutoffs, "isolator" for master switches. For a 3-position Off/On/Auto switch use "switch_3pos": COM goes to relay pin 86, AUTO goes to the automatic trigger, ON goes to a separately fused battery feed (add a small fuse, about 5A, with 1.0mm² or heavier cable).
+6. Put the rated current in the rating of every lamp and motor (for example "8.3A") and the fuse rating in every fuse (for example "20A").
+7. Units: UK terminology, metric thinwall cable (mm²) as a string in gauge_mm2, wire_color like "Red" or "Blue/White". Assume 12.6V static and 14.2V running.
+8. State wattage, voltage and cable-run assumptions in "assumptions". Put practical notes in "warnings" (fuse close to battery, earthing, voltage drop). Do not quote regulation numbers; tell the user to check the current Motorsport UK Blue Book and road-lighting rules.
+Return only JSON matching the schema.`;
+    }
+  </script>
+
+  <!-- ===================================================================== -->
+  <!-- UI wiring                                                             -->
+  <!-- ===================================================================== -->
+  <script id="ui">
+    let currentNetlist = structuredClone(DEFAULT_NETLIST);
+    let selectedCompId = null;
+    let wireMode = 'circuit';
+    let lampMode = 'halogen', switchMode = 'spst';
+    let runLen = 1;
+    let lastReport = { issues: [], passes: [] };
+    let flagged = [];
+    let printBackup = null;
+
+    const $ = id => document.getElementById(id);
+    const apiKeyInput = $('apiKeyInput'), modelInput = $('modelInput');
+    const generateBtn = $('generateBtn'), generateSpinner = $('generateSpinner'), fixBtn = $('fixBtn');
+    const requirementsInput = $('requirementsInput'), jsonEditor = $('jsonEditor');
+    const jsonStatusDot = $('jsonStatusDot'), jsonErrorMsg = $('jsonErrorMsg');
+    const schematicSvg = $('schematicSvg'), statusText = $('statusText');
+    const feedbackBanner = $('feedbackBanner'), feedbackContent = $('feedbackContent'), feedbackText = $('feedbackText');
+
+    function showFeedback(message, type = 'info') {
+      feedbackBanner.classList.remove('hidden');
+      feedbackText.textContent = message;
+      feedbackContent.className = 'text-xs font-mono px-3 py-2 rounded-lg border flex items-center justify-between gap-2 ' +
+        (type === 'error' ? 'bg-red-950/60 border-red-500/50 text-red-200'
+          : type === 'success' ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-200'
+          : 'bg-sky-950/60 border-sky-500/50 text-sky-200');
+    }
+
+    // ---- Local storage (key + model) --------------------------------------------
+    try {
+      const k = localStorage.getItem('motorsport_wiring_gemini_key'); if (k) apiKeyInput.value = k;
+      const m = localStorage.getItem('motorsport_wiring_gemini_model'); if (m) modelInput.value = m;
+    } catch (e) { /* storage unavailable */ }
+    apiKeyInput.addEventListener('input', () => { try { localStorage.setItem('motorsport_wiring_gemini_key', apiKeyInput.value.trim()); } catch (e) {} });
+    modelInput.addEventListener('input', () => { try { localStorage.setItem('motorsport_wiring_gemini_model', modelInput.value.trim()); } catch (e) {} });
+
+    // ---- Rendering --------------------------------------------------------------
+    function renderSchematic(netlist) {
+      currentNetlist = netlist;
+      $('schematicTitle').textContent = netlist.title || 'Motorsport Schematic';
+      $('systemVoltageBadge').textContent = `${netlist.system_voltage ?? 12.6}V DC`;
+      const b = buildSchematic(netlist, PAL.dark, { actual: wireMode === 'actual', interactive: true, selected: selectedCompId });
+      schematicSvg.setAttribute('viewBox', `0 0 ${b.width} ${b.height}`);
+      schematicSvg.innerHTML = b.inner;
+      const nComp = Array.isArray(netlist.components) ? netlist.components.length : 0;
+      const nWire = Array.isArray(netlist.connections) ? netlist.connections.length : 0;
+      $('componentCountBadge').textContent = `${nComp} components • ${nWire} wires`;
+
+      const byId = new Map((netlist.components || []).map(c => [String(c.id), c]));
+      schematicSvg.querySelectorAll('.comp-node').forEach(el => {
+        const comp = byId.get(el.getAttribute('data-comp-id')); if (!comp) return;
+        el.addEventListener('mouseenter', () => {
+          statusText.innerHTML = `<span class="text-accentBlue font-semibold">${escapeXml(comp.id)}</span> — ${escapeXml(comp.label)} <span class="text-gray-500">(${escapeXml(comp.type)}${comp.rating ? ' • ' + escapeXml(comp.rating) : ''})</span>`;
+        });
+        el.addEventListener('click', () => {
+          selectedCompId = comp.id;
+          schematicSvg.querySelectorAll('.comp-node').forEach(n => n.classList.remove('selected'));
+          el.classList.add('selected');
+          const pins = Object.keys(pinDefsFor(comp)).join(', ');
+          statusText.innerHTML = `<span class="text-accentYellow font-semibold">SELECTED ${escapeXml(comp.id)}</span> — ${escapeXml(comp.label)} | Pins: <span class="text-gray-200">${escapeXml(pins)}</span>${comp.rating ? ` | Rating: <span class="text-accentGreen">${escapeXml(comp.rating)}</span>` : ''}`;
+        });
+      });
+
+      renderPanels(netlist);
+      runChecks(netlist);
+      applyFlags();
+    }
+
+    function renderBom() {
+      const rows = buildBom(currentNetlist, runLen);
+      const extra = Array.isArray(currentNetlist.bom) ? currentNetlist.bom : [];
+      const tr = r => `<tr class="hover:bg-oled/60 transition"><td class="py-2 pr-3 font-medium text-gray-100">${escapeXml(r.item)}</td><td class="py-2 px-2 text-center font-mono text-accentYellow whitespace-nowrap">${escapeXml(r.qty ?? 1)}</td><td class="py-2 pl-2 text-gray-400">${escapeXml(r.notes || '')}</td></tr>`;
+      let html = rows.length ? rows.map(tr).join('') : `<tr><td colspan="3" class="py-3 text-gray-500 font-mono">Nothing to list yet.</td></tr>`;
+      if (extra.length) html += `<tr><td colspan="3" class="pt-3 pb-1 text-[10px] font-mono uppercase text-gray-500">Extra items from the AI draft (unchecked)</td></tr>` + extra.map(tr).join('');
+      $('bomTableBody').innerHTML = html;
+    }
+
+    function renderPanels(netlist) {
+      renderBom();
+      const li = (arr, empty) => arr.length ? arr.map(a => `<li>${escapeXml(a)}</li>`).join('') : `<li class="text-gray-500">${empty}</li>`;
+      $('assumptionsList').innerHTML = li(Array.isArray(netlist.assumptions) ? netlist.assumptions : [], 'No assumptions listed.');
+      $('warningsList').innerHTML = li(Array.isArray(netlist.warnings) ? netlist.warnings : [], 'No notes listed.');
+    }
+
+    // ---- Design check panel -----------------------------------------------------
+    const SEV = {
+      error: { icon: '✕', cls: 'text-red-400', label: 'error' },
+      warn:  { icon: '▲', cls: 'text-amber-300', label: 'warning' },
+      note:  { icon: '●', cls: 'text-sky-300', label: 'note' },
+    };
+    function runChecks(netlist) {
+      lastReport = analyse(netlist);
+      const { issues, passes } = lastReport;
+      const cnt = s => issues.filter(i => i.sev === s).length;
+      const e = cnt('error'), w = cnt('warn'), n = cnt('note');
+      $('checkSummary').textContent = [e && `${e} error${e > 1 ? 's' : ''}`, w && `${w} warning${w > 1 ? 's' : ''}`, n && `${n} note${n > 1 ? 's' : ''}`].filter(Boolean).join(' · ') || 'all clear';
+      $('checkDot').className = 'w-2 h-2 rounded-full ' + (e ? 'bg-accentRed' : w ? 'bg-accentYellow' : 'bg-accentGreen');
+      $('checkList').innerHTML = issues.length
+        ? issues.map((it, idx) => `<li class="issue-row flex gap-2.5 py-1.5 px-2 rounded border-b border-borderDark/50" data-issue="${idx}"><span class="${SEV[it.sev].cls} w-4 shrink-0 text-center">${SEV[it.sev].icon}</span><span class="text-gray-200">${escapeXml(it.msg)}</span></li>`).join('')
+        : `<li class="py-1.5 px-2 text-emerald-300">No problems found.</li>`;
+      $('passSummary').textContent = `${passes.length} check${passes.length === 1 ? '' : 's'} passed`;
+      $('passList').innerHTML = passes.map(p => `<li>${escapeXml(p)}</li>`).join('');
+      fixBtn.classList.toggle('hidden', !(e || w));
+      document.querySelectorAll('.issue-row').forEach(row => row.addEventListener('click', () => {
+        const it = lastReport.issues[+row.dataset.issue];
+        flagged = flagged.join() === it.refs.join() ? [] : it.refs;
+        applyFlags();
+      }));
+    }
+    function applyFlags() {
+      schematicSvg.querySelectorAll('.comp-node').forEach(n => n.classList.toggle('flagged', flagged.includes(n.getAttribute('data-comp-id'))));
+    }
+
+    function loadNetlistIntoEditorAndRender(netlist) {
+      jsonEditor.value = JSON.stringify(netlist, null, 2);
+      jsonStatusDot.className = 'w-2 h-2 rounded-full bg-accentGreen';
+      jsonErrorMsg.textContent = 'Edits re-render live when the JSON is valid.';
+      selectedCompId = null; flagged = [];
+      renderSchematic(netlist);
+    }
+
+    // ---- Gemini -----------------------------------------------------------------
+    function buildUserPrompt() {
+      const extra = [];
+      extra.push(lampMode === 'led'
+        ? 'Lamp constraint: use LED lamps of about 30W each (about 2.5A each at 12V).'
+        : 'Lamp constraint: any spotlights are 100W halogen (about 8.3A each at 12V).');
+      extra.push(switchMode === '3pos'
+        ? 'Switch constraint: use one "switch_3pos" (Off/On/Auto) for the control switch, wired as described in the rules.'
+        : 'Switch constraint: use a simple SPST "switch" for the control switch.');
+      return `Design a 12V DC motorsport wiring netlist for these requirements:\n\n${requirementsInput.value.trim()}\n\n${extra.join('\n')}`;
+    }
+
+    async function callGemini(userText) {
+      const apiKey = apiKeyInput.value.trim();
+      const model = modelInput.value.trim() || 'gemini-2.5-flash';
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      const payload = {
+        systemInstruction: { parts: [{ text: buildSystemInstruction() }] },
+        contents: [{ role: 'user', parts: [{ text: userText }] }],
+        generationConfig: { responseMimeType: 'application/json', responseSchema: RESPONSE_SCHEMA, temperature: 0.2 },
+      };
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) throw new Error(`API error ${response.status}: ${(await response.text()).slice(0, 200)}`);
+      const data = await response.json();
+      const cand = data?.candidates?.[0];
+      const rawText = (cand?.content?.parts || []).map(p => p.text || '').join('');
+      if (!rawText) throw new Error('Empty response from Gemini' + (data?.promptFeedback?.blockReason ? ` (blocked: ${data.promptFeedback.blockReason})` : '.'));
+      if (cand?.finishReason === 'MAX_TOKENS') throw new Error('The response was cut off (too long). Try a smaller request.');
+      const parsed = JSON.parse(rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim());
+      if (!Array.isArray(parsed.components) || !Array.isArray(parsed.connections)) throw new Error('Returned JSON is missing components or connections.');
+      return parsed;
+    }
+
+    async function runGemini(userText, doneLabel) {
+      if (!apiKeyInput.value.trim()) { showFeedback('Enter your Gemini API key in the header first.', 'error'); apiKeyInput.focus(); return; }
+      generateBtn.disabled = true; fixBtn.disabled = true; generateSpinner.classList.remove('hidden');
+      showFeedback('Asking Gemini…', 'info');
+      try {
+        const parsed = await callGemini(userText);
+        loadNetlistIntoEditorAndRender(parsed);
+        const e = lastReport.issues.filter(i => i.sev === 'error').length, w = lastReport.issues.filter(i => i.sev === 'warn').length;
+        showFeedback(`${doneLabel} "${parsed.title || 'Generated Circuit'}". Design check: ${e} error(s), ${w} warning(s).`, e ? 'error' : 'success');
+      } catch (err) {
+        console.error(err);
+        showFeedback(`Failed: ${err.message}. Previous schematic kept.`, 'error');
+      } finally {
+        generateBtn.disabled = false; fixBtn.disabled = false; generateSpinner.classList.add('hidden');
+      }
+    }
+
+    generateBtn.addEventListener('click', () => {
+      if (!requirementsInput.value.trim()) { showFeedback('Describe the circuit you need first.', 'error'); return; }
+      runGemini(buildUserPrompt(), 'Rendered');
+    });
+    fixBtn.addEventListener('click', () => {
+      const probs = lastReport.issues.filter(i => i.sev !== 'note').map(i => `- [${i.sev}] ${i.msg}`).join('\n');
+      runGemini(`Here is the current netlist:\n${JSON.stringify(currentNetlist)}\n\nThe automatic design checker reported these problems:\n${probs}\n\nReturn the full corrected netlist. Change only what is needed to fix the problems, keep the same ids where possible, and keep the original requirements:\n${requirementsInput.value.trim()}`, 'Fixed and rendered');
+    });
+
+    // ---- Controls ---------------------------------------------------------------
+    $('closeFeedbackBtn').addEventListener('click', () => feedbackBanner.classList.add('hidden'));
+    $('loadPresetBtn').addEventListener('click', () => { loadNetlistIntoEditorAndRender(structuredClone(DEFAULT_NETLIST)); showFeedback('Default preset loaded.', 'success'); });
+    document.querySelectorAll('.preset-chip').forEach(btn => btn.addEventListener('click', () => {
+      const text = btn.getAttribute('data-chip'), cur = requirementsInput.value.trim();
+      if (!cur.includes(text)) requirementsInput.value = cur ? `${cur}\n${text}` : text;
+    }));
+
+    const ON_Y = 'bg-yellow-400/20 text-accentYellow border border-yellow-400/40', ON_B = 'bg-sky-400/20 text-accentBlue border border-sky-400/40';
+    const OFF = 'text-gray-400 hover:text-gray-200 border border-transparent';
+    function setToggle(on, off, colour) {
+      on.className = `py-1.5 px-2 rounded-md text-[11px] font-medium ${colour} cursor-pointer transition`;
+      off.className = `py-1.5 px-2 rounded-md text-[11px] font-medium ${OFF} cursor-pointer transition`;
+    }
+    $('lampHalogenBtn').addEventListener('click', () => { lampMode = 'halogen'; setToggle($('lampHalogenBtn'), $('lampLedBtn'), ON_Y); });
+    $('lampLedBtn').addEventListener('click', () => { lampMode = 'led'; setToggle($('lampLedBtn'), $('lampHalogenBtn'), ON_Y); });
+    $('switchSpstBtn').addEventListener('click', () => { switchMode = 'spst'; setToggle($('switchSpstBtn'), $('switch3PosBtn'), ON_B); });
+    $('switch3PosBtn').addEventListener('click', () => { switchMode = '3pos'; setToggle($('switch3PosBtn'), $('switchSpstBtn'), ON_B); });
+
+    $('toggleJsonBtn').addEventListener('click', () => {
+      const hidden = $('jsonEditorContainer').classList.toggle('hidden');
+      $('jsonChevron').classList.toggle('rotate-180', !hidden);
+    });
+
+    function tryRenderFromEditor(announce) {
+      try {
+        const parsed = JSON.parse(jsonEditor.value);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Top level must be an object');
+        jsonStatusDot.className = 'w-2 h-2 rounded-full bg-accentGreen';
+        jsonErrorMsg.textContent = 'Edits re-render live when the JSON is valid.';
+        renderSchematic(parsed);
+        if (announce) showFeedback('Re-rendered from the edited JSON.', 'success');
+      } catch (e) {
+        jsonStatusDot.className = 'w-2 h-2 rounded-full bg-accentRed';
+        jsonErrorMsg.textContent = 'Invalid JSON: ' + e.message;
+        if (announce) showFeedback(`JSON error: ${e.message}`, 'error');
+      }
+    }
+    $('rerenderBtn').addEventListener('click', () => tryRenderFromEditor(true));
+    let jsonTimer = null;
+    jsonEditor.addEventListener('input', () => { clearTimeout(jsonTimer); jsonTimer = setTimeout(() => tryRenderFromEditor(false), 450); });
+
+    $('runLenInput').addEventListener('input', e => { const v = parseFloat(e.target.value); if (v > 0) { runLen = v; renderBom(); } });
+
+    $('wireModeBtn').addEventListener('click', () => {
+      wireMode = wireMode === 'circuit' ? 'actual' : 'circuit';
+      $('wireModeBtn').textContent = wireMode === 'circuit' ? 'Wire colours: circuit' : 'Wire colours: actual';
+      $('wireLegend').classList.toggle('sm:flex', wireMode === 'circuit');
+      $('wireLegend').classList.toggle('hidden', wireMode !== 'circuit');
+      renderSchematic(currentNetlist);
+    });
+    $('resetViewBtn').addEventListener('click', () => { selectedCompId = null; flagged = []; renderSchematic(currentNetlist); statusText.textContent = 'View reset.'; });
+
+    // Print: swap the on-screen SVG for the light theme, then restore.
+    window.addEventListener('beforeprint', () => {
+      printBackup = { vb: schematicSvg.getAttribute('viewBox'), html: schematicSvg.innerHTML };
+      const b = buildSchematic(currentNetlist, PAL.light, { actual: wireMode === 'actual', background: true, titleBlock: true });
+      schematicSvg.setAttribute('viewBox', `0 0 ${b.width} ${b.height}`);
+      schematicSvg.innerHTML = b.inner;
+    });
+    window.addEventListener('afterprint', () => {
+      if (!printBackup) return;
+      schematicSvg.setAttribute('viewBox', printBackup.vb);
+      schematicSvg.innerHTML = printBackup.html;
+      printBackup = null;
+      renderSchematic(currentNetlist);
+    });
+    $('printBtn').addEventListener('click', () => window.print());
+
+    $('exportSvgBtn').addEventListener('click', () => {
+      const svg = svgDocument(currentNetlist, PAL.light, { actual: wireMode === 'actual', background: true, titleBlock: true });
+      const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(currentNetlist.title || 'motorsport-schematic').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.svg`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showFeedback('Exported a print-ready (light theme) SVG with a title block.', 'success');
+    });
+
+    loadNetlistIntoEditorAndRender(structuredClone(DEFAULT_NETLIST));
+  </script>
+</body>
+</html>
