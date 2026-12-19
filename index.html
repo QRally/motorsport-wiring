@@ -128,7 +128,7 @@
       <section class="bg-panel border border-borderDark rounded-xl p-4 flex flex-col gap-3">
         <div class="flex items-center justify-between gap-2">
           <h2 class="text-xs font-semibold uppercase tracking-wider text-gray-300">Circuit Requirements</h2>
-          <input id="modelInput" value="gemini-3.5-flash-lite" spellcheck="false" title="Gemini model name"
+          <input id="modelInput" value="gemini-2.5-flash" spellcheck="false" title="Gemini model name"
             class="w-36 text-[10px] font-mono px-1.5 py-0.5 rounded bg-oled text-accentYellow border border-yellow-400/30 focus:outline-none focus:border-accentYellow" />
         </div>
 
@@ -472,6 +472,16 @@
       const isolators = P.comps.filter(c => c.type === 'isolator');
 
       if (!batteries.length && P.comps.length) add('error', 'There is no battery in the design.');
+
+      // --- OEM trigger feeds must not be tied to a battery supply
+      const trigs = P.comps.filter(c => c.type === 'trigger_feed');
+      if (trigs.length) section('OEM trigger feeds are not tied to battery +', () => trigs.forEach(T => {
+        const d = walk(`${T.id}:OUT`, ['load', 'coil', 'contact', 'switch']);
+        if ([...d.terminals].some(isBatPlus)) {
+          const via = [...new Set(d.crossed.map(x => x.id))];
+          add('error', `${T.id} (${T.label || 'existing feed'}) is wired to battery +${via.length ? ' via ' + via.join(', ') : ''}. That back-feeds the existing circuit and defeats the trigger. Feed the switch from ${T.id} alone and remove the extra supply.`, [T.id, ...via]);
+        }
+      }));
 
       // --- Loads: supply, fuse, switches, earth
       const up = new Map();
@@ -936,6 +946,16 @@
       ]
     };
 
+    // Pins come from the component type; never trust a model-supplied list.
+    function normalizeNetlist(n) {
+      (Array.isArray(n.components) ? n.components : []).forEach(c => {
+        if (!c) return;
+        c.pins = TYPES[c.type] ? Object.keys(TYPES[c.type].pins)
+          : [...new Set((Array.isArray(c.pins) ? c.pins : ['IN', 'OUT']).map(String))].slice(0, 8);
+      });
+      return n;
+    }
+
     // ===========================================================================
     // GEMINI: schema + prompts
     // ===========================================================================
@@ -952,8 +972,7 @@
           label: { type: 'STRING' },
           lane: { type: 'STRING', enum: LANES },
           rating: { type: 'STRING' },
-          pins: { type: 'ARRAY', items: { type: 'STRING' } },
-        }, required: ['id', 'type', 'label', 'lane', 'rating', 'pins'] } },
+        }, required: ['id', 'type', 'label', 'lane', 'rating'] } },
         connections: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
           from: { type: 'STRING' }, to: { type: 'STRING' },
           wire_color: { type: 'STRING' }, gauge_mm2: { type: 'STRING' },
@@ -1124,7 +1143,7 @@ Return only JSON matching the schema.`;
 
     async function callGemini(userText) {
       const apiKey = apiKeyInput.value.trim();
-      const model = modelInput.value.trim() || 'gemini-3.5-flash-lite';
+      const model = modelInput.value.trim() || 'gemini-2.5-flash';
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
       const payload = {
         systemInstruction: { parts: [{ text: buildSystemInstruction() }] },
@@ -1144,7 +1163,7 @@ Return only JSON matching the schema.`;
       if (cand?.finishReason === 'MAX_TOKENS') throw new Error('The response was cut off (too long). Try a smaller request.');
       const parsed = JSON.parse(rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim());
       if (!Array.isArray(parsed.components) || !Array.isArray(parsed.connections)) throw new Error('Returned JSON is missing components or connections.');
-      return parsed;
+      return normalizeNetlist(parsed);
     }
 
     async function runGemini(userText, doneLabel) {
