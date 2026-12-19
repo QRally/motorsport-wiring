@@ -1124,7 +1124,7 @@ Return only JSON matching the schema.`;
 
     async function callGemini(userText) {
       const apiKey = apiKeyInput.value.trim();
-      const model = modelInput.value.trim() || 'gemini-2.5-flash';
+      const model = modelInput.value.trim() || 'gemini-3.5-flash-lite';
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
       const payload = {
         systemInstruction: { parts: [{ text: buildSystemInstruction() }] },
