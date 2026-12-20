@@ -337,6 +337,12 @@
       const tracer = parts[1] ? (COLOR_HEX[parts[1]] || null) : null;
       return { base, tracer };
     }
+    function isGreenYellow(s) {
+      return /green[\s/_-]*yellow|yellow[\s/_-]*green/i.test(String(s || ''));
+    }
+    function isIgnitionLoad(comp) {
+      return comp?.type === 'motor' && /\b(ign|ignition|coil|ecu|cdi)\b/i.test(`${comp.id || ''} ${comp.label || ''}`);
+    }
     function luminance(hex) {
       const n = parseInt(hex.slice(1), 16);
       const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
@@ -577,6 +583,20 @@
         });
       });
 
+      // --- UK 12V wire-colour conventions
+      section('Wire colours follow UK 12V conventions', () => {
+        P.conns.filter(c => c.ok).forEach(c => {
+          const col = String(c.raw.wire_color || '').toLowerCase();
+          const circ = c.raw.circuit;
+          if (isGreenYellow(col) && circ !== 'ground') {
+            add('warn', `${c.raw.from}→${c.raw.to}: "${c.raw.wire_color}" is normally earth-only in the UK, not a ${circ} wire.`, [c.f.comp.id, c.t.comp.id]);
+          }
+          if (col === 'black' && (circ === 'power' || circ === 'load')) {
+            add('warn', `${c.raw.from}→${c.raw.to}: Black is normally reserved for earth/negative, not a ${circ} feed.`, [c.f.comp.id, c.t.comp.id]);
+          }
+        });
+      });
+
       const order = { error: 0, warn: 1, note: 2 };
       issues.sort((a, b) => order[a.sev] - order[b.sev]);
       return { issues, passes };
@@ -751,6 +771,12 @@
             ${T(x - 20, y + 4, '+', P.load, 9, 700, MONO)}${T(x + 20, y + 4, '−', P.ground, 9, 700, MONO)}
             ${T(x, y - 36, id + (rating ? ` (${rating})` : ''), P.load, 10, 700, MONO)}${T(x, y + 42, label, P.ink, 10, 400, SANS)}`;
         case 'motor':
+          if (isIgnitionLoad(comp)) {
+            return `<rect x="${x - 28}" y="${y - 24}" width="56" height="48" rx="6" fill="${P.panel}" stroke="${P.load}" stroke-width="2.2" />
+              ${T(x, y + 5, 'IGN', P.load, 15, 700, MONO)}
+              ${T(x - 20, y - 10, '+', P.load, 8.5, 700, MONO)}${T(x + 20, y - 10, '−', P.ground, 8.5, 700, MONO)}
+              ${T(x, y - 34, id + (rating ? ` (${rating})` : ''), P.load, 10, 700, MONO)}${T(x, y + 40, label, P.ink, 10, 400, SANS)}`;
+          }
           return `<circle cx="${x}" cy="${y}" r="28" fill="${P.panel}" stroke="${P.load}" stroke-width="2.2" />
             ${T(x, y + 8, 'M', P.load, 22, 700, MONO)}
             ${T(x - 21, y - 4, '+', P.load, 9, 700, MONO)}${T(x + 21, y - 4, '−', P.ground, 9, 700, MONO)}
@@ -821,7 +847,14 @@
         const wc = parseWireColor(c.raw.wire_color);
         let stroke = circCol, casing = P.halo, sw = 2.2, cw = 5.5, tracer = null;
         if (actual && wc.base) {
-          stroke = wc.base; sw = 2.4; cw = 5.2; tracer = wc.tracer;
+          if (isGreenYellow(c.raw.wire_color) && circ !== 'ground') {
+            stroke = COLOR_HEX.yellow;
+            tracer = COLOR_HEX.red;
+          } else {
+            stroke = wc.base;
+            tracer = wc.tracer;
+          }
+          sw = 2.4; cw = 5.2;
           casing = luminance(stroke) < 0.2 ? '#9ca3af' : '#0b0b0b';
         }
         const d = 'M ' + pts.map(p => p.join(' ')).join(' L ');
@@ -845,10 +878,10 @@
         outer: for (const sg of segs) {
           for (const t of [0.5, 0.33, 0.67, 0.2, 0.8]) {
             const cx = sg.h ? sg.x1 + t * (sg.x2 - sg.x1) : sg.x1 + 8 + lw / 2;
-            const cy = sg.h ? sg.y1 - 9 : sg.y1 + t * (sg.y2 - sg.y1);
+            const cy = sg.h ? sg.y1 - 11 : sg.y1 + t * (sg.y2 - sg.y1);
             const r = { x1: cx - lw / 2, y1: cy - lh / 2 - 1, x2: cx + lw / 2, y2: cy + lh / 2 - 1 };
-            const hit = rects.some(q => r.x1 < q.x2 && r.x2 > q.x1 && r.y1 < q.y2 && r.y2 > q.y1) ||
-                        labelRects.some(q => r.x1 < q.x2 + 2 && r.x2 > q.x1 - 2 && r.y1 < q.y2 + 1 && r.y2 > q.y1 - 1);
+            const hit = rects.some(q => r.x1 < q.x2 + 2 && r.x2 > q.x1 - 2 && r.y1 < q.y2 + 2 && r.y2 > q.y1 - 2) ||
+                        labelRects.some(q => r.x1 < q.x2 + 4 && r.x2 > q.x1 - 4 && r.y1 < q.y2 + 3 && r.y2 > q.y1 - 3);
             if (!chosen) chosen = { cx, cy, r };
             if (!hit) { chosen = { cx, cy, r }; break outer; }
           }
@@ -1000,7 +1033,7 @@ ELECTRICAL RULES
 4. Every load "-" pin and every relay pin 85 connects to a ground component's "GND" pin.
 5. Use "motor" for pumps and fans, "thermal_switch" for thermostats, "inertia_switch" for inertia cutoffs, "isolator" for master switches. For a 3-position Off/On/Auto switch use "switch_3pos": COM goes to relay pin 86, AUTO goes to the automatic trigger, ON goes to a separately fused battery feed (add a small fuse, about 5A, with 1.0mm² or heavier cable).
 6. Put the rated current in the rating of every lamp and motor (for example "8.3A") and the fuse rating in every fuse (for example "20A").
-7. Units: UK terminology, metric thinwall cable (mm²) as a string in gauge_mm2, wire_color like "Red" or "Blue/White". Assume 12.6V static and 14.2V running.
+7. Units: UK terminology, metric thinwall cable (mm²) as a string in gauge_mm2. Assume 12.6V static and 14.2V running. Follow UK 12V wire colours: Red for fused permanent/main feeds, White/Red or Yellow for switched high-current loads, Blue or Blue/White for relay triggers/coils, Black for earth/negative only. Never use Green/Yellow on non-ground wires.
 8. State wattage, voltage and cable-run assumptions in "assumptions". Put practical notes in "warnings" (fuse close to battery, earthing, voltage drop). Do not quote regulation numbers; tell the user to check the current Motorsport UK Blue Book and road-lighting rules.
 Return only JSON matching the schema.`;
     }
