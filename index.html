@@ -205,6 +205,8 @@
             <button id="resetViewBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">Reset View</button>
             <button id="printBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">Print</button>
             <button id="exportSvgBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-accentYellow hover:bg-yellow-300 text-black transition cursor-pointer">Export SVG</button>
+            <button id="exportJsonBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">Export JSON</button>
+            <button id="exportCsvBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">Export BOM CSV</button>
           </div>
         </div>
 
@@ -1298,15 +1300,36 @@ Return only JSON matching the schema.`;
     });
     $('printBtn').addEventListener('click', () => window.print());
 
-    $('exportSvgBtn').addEventListener('click', () => {
-      const svg = svgDocument(currentNetlist, PAL.light, { actual: wireMode === 'actual', background: true, titleBlock: true });
-      const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+    function downloadFile(filename, content, mime) {
+      const url = URL.createObjectURL(new Blob([content], { type: mime }));
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${(currentNetlist.title || 'motorsport-schematic').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.svg`;
-      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
       URL.revokeObjectURL(url);
+    }
+
+    const netlistSlug = () => (currentNetlist.title || 'motorsport-schematic').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+    $('exportSvgBtn').addEventListener('click', () => {
+      const svg = svgDocument(currentNetlist, PAL.light, { actual: wireMode === 'actual', background: true, titleBlock: true });
+      downloadFile(`${netlistSlug()}.svg`, svg, 'image/svg+xml;charset=utf-8');
       showFeedback('Exported a print-ready (light theme) SVG with a title block.', 'success');
+    });
+
+    $('exportJsonBtn').addEventListener('click', () => {
+      downloadFile(`${netlistSlug()}.json`, JSON.stringify(currentNetlist, null, 2), 'application/json;charset=utf-8');
+      showFeedback('Exported netlist JSON.', 'success');
+    });
+
+    $('exportCsvBtn').addEventListener('click', () => {
+      const rows = buildBom(currentNetlist, runLen);
+      const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const csv = ['Item,Qty,Notes', ...rows.map(r => [esc(r.item), esc(r.qty ?? 1), esc(r.notes || '')].join(','))].join('\r\n');
+      downloadFile(`${netlistSlug()}-bom.csv`, csv, 'text/csv;charset=utf-8');
+      showFeedback('Exported Bill of Materials CSV.', 'success');
     });
 
     loadNetlistIntoEditorAndRender(structuredClone(DEFAULT_NETLIST));
