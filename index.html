@@ -371,6 +371,7 @@
                         internal: [['30', '87', 'contact'], ['86', '85', 'coil']], box: { hw: 52, hu: 46, hd: 46, ty: 54, by: 62 } },
       lamp:           { pins: LOAD_PINS, internal: [['+', '-', 'load']], box: LOAD_BOX },
       motor:          { pins: LOAD_PINS, internal: [['+', '-', 'load']], box: LOAD_BOX },
+      load:           { pins: LOAD_PINS, internal: [['+', '-', 'load']], box: { hw: 28, hu: 20, hd: 20, ty: 30, by: 36 } },
       ground:         { pins: { GND: { dx: -26, dy: 0, dir: -1 } }, internal: [], box: { hw: 26, hu: 24, hd: 24, ty: 32, by: 50 } },
     };
     const GENERIC_BOX = { hw: 36, hu: 22, hd: 22, ty: 0, by: 36 };
@@ -426,7 +427,7 @@
     // ===========================================================================
     // DESIGN CHECKER
     // ===========================================================================
-    function analyse(n) {
+    function analyse(n, runLen = 1) {
       const P = prepare(n);
       const issues = [], passes = [];
       const add = (sev, msg, refs = []) => issues.push({ sev, msg, refs: [...new Set(refs)] });
@@ -475,7 +476,7 @@
       const SWITCH_TYPES = ['switch', 'switch_3pos', 'thermal_switch', 'inertia_switch'];
 
       const batteries = P.comps.filter(c => c.type === 'battery');
-      const loads = P.comps.filter(c => c.type === 'lamp' || c.type === 'motor');
+      const loads = P.comps.filter(c => c.type === 'lamp' || c.type === 'motor' || c.type === 'load');
       const relays = P.comps.filter(c => c.type === 'relay_4pin');
       const fuses = P.comps.filter(c => c.type === 'fuse');
       const isolators = P.comps.filter(c => c.type === 'isolator');
@@ -551,6 +552,12 @@
         if (total > rating) add('error', `${F.id} (${rating}A) is smaller than the ~${total.toFixed(1)}A it feeds and will blow.`, [...refsBase, ...downLoads.map(c => c.id)]);
         else if (total > 0.8 * rating) add('note', `${F.id}: continuous load is ${Math.round(100 * total / rating)}% of the ${rating}A fuse (guideline is ≤80%; halogen switch-on surge is brief, but consider the next size up if cable allows).`, refsBase);
 
+        if (total > 0 && rating > 2 * total) {
+          const std = [1, 2, 3, 5, 7.5, 10, 15, 20, 25, 30, 40, 50, 60, 80];
+          const pick = std.find(v => v >= total * 1.25);
+          if (pick && pick < rating) add('note', `${F.id} (${rating}A) is over twice the ~${total.toFixed(1)}A it feeds. The cable allows it, but a ${pick}A fuse would trip sooner on a fault.`, refsBase);
+        }
+
         const under = [];
         d.wires.forEach(wi => {
           const c = P.conns[wi]; const g = parseFloat(c.raw.gauge_mm2);
@@ -564,6 +571,37 @@
         }
       });
       if (fuses.length && !issues.some(i => i.sev === 'error' && /fuse|cable/.test(i.msg))) passes.push('Fuse ratings suit their loads and the cable they protect');
+
+      // --- Voltage drop (estimated from gauge, assumed length and load current)
+      if (loads.length) {
+        const bfs = (start, goal) => {
+          const prev = new Map([[start, null]]), q = [start];
+          while (q.length) {
+            const k = q.shift();
+            if (k !== start && goal(k)) { const w = []; let cur = k; while (prev.get(cur)) { const pr = prev.get(cur); if (pr.e.kind === 'wire') w.push(pr.e.wire); cur = pr.k; } return w; }
+            for (const e of adj.get(k) || []) { if (e.kind === 'load' || e.kind === 'coil') continue; if (!prev.has(e.to)) { prev.set(e.to, { k, e }); q.push(e.to); } }
+          }
+          return null;
+        };
+        const isBatMinus = k => { const c = compOf(k); return c && c.type === 'battery' && k.endsWith(':-'); };
+        const wireI = new Map(), paths = new Map();
+        loads.forEach(L => {
+          const I = loadAmps(L); if (I == null) return;
+          const sup = bfs(`${L.id}:+`, isBatPlus), ret = bfs(`${L.id}:-`, isBatMinus);
+          if (!sup || !ret) return;
+          paths.set(L.id, [...sup, ...ret]);
+          [...sup, ...ret].forEach(w => wireI.set(w, (wireI.get(w) || 0) + I));
+        });
+        const R = w => { const c = P.conns[w].raw, g = parseFloat(c.gauge_mm2), len = Number(c.length_m) > 0 ? Number(c.length_m) : runLen; return isFinite(g) && g > 0 ? (20 / g) * len / 1000 : 0; };
+        const res = [...paths].map(([id, ws]) => ({ id, v: ws.reduce((a, w) => a + wireI.get(w) * R(w), 0), I: loadAmps(P.byId.get(id)) }));
+        if (res.length) {
+          const worst = res.reduce((a, b) => (b.v > a.v ? b : a));
+          section(`Estimated voltage drop is within 3% on every load (worst: ${worst.id} ≈ ${worst.v.toFixed(2)}V, assuming ${runLen} m per wire)`, () => res.forEach(r => {
+            const pct = 100 * r.v / 12;
+            if (pct > 3) add(pct > 5 ? 'error' : 'warn', `${r.id}: estimated voltage drop ≈ ${r.v.toFixed(2)}V (${pct.toFixed(1)}%) at ${r.I.toFixed(1)}A, supply plus return, assuming ${runLen} m per wire. Use heavier cable or shorter runs. Set length_m on each wire for real lengths; fuse, relay and isolator contact resistance is not included.`, [r.id]);
+          }));
+        }
+      }
 
       // --- Isolator
       if (batteries.length) {
@@ -623,6 +661,7 @@
       group('inertia_switch', c => ({ item: `${c.label || 'Inertia cutoff switch'}`, notes: `${c.id}` }));
       group('isolator', c => ({ item: `${c.label || 'Master isolator'}`, notes: `${c.id}: check class requirements` }));
       group('lamp', c => ({ item: `${c.label || 'Lamp'}`, notes: `${c.id}${c.rating ? ' • ' + c.rating : ''}` }));
+      group('load', c => ({ item: `${c.label || 'Load'}`, notes: `${c.id}${c.rating ? ' • ' + c.rating : ''}` }));
       group('motor', c => ({ item: `${c.label || 'Motor / pump / fan'}`, notes: `${c.id}${c.rating ? ' • ' + c.rating : ''}` }));
       group('trigger_feed', c => ({ item: 'Add-a-circuit or T-tap for existing feed', notes: `${c.id}: ${c.label || 'tap into OEM wire'}` }));
       group('ground', c => ({ item: `Earth ring terminals + star washers`, notes: `${c.id}: bare, clean metal; dielectric grease` }));
@@ -764,6 +803,11 @@
             ${T(x, y + 8, 'M', P.load, 22, 700, MONO)}
             ${T(x - 21, y - 4, '+', P.load, 9, 700, MONO)}${T(x + 21, y - 4, '−', P.ground, 9, 700, MONO)}
             ${T(x, y - 36, id + (rating ? ` (${rating})` : ''), P.load, 10, 700, MONO)}${T(x, y + 42, label, P.ink, 10, 400, SANS)}`;
+        case 'load':
+          return `<rect x="${x - 28}" y="${y - 20}" width="56" height="40" rx="6" fill="${P.panel}" stroke="${P.load}" stroke-width="2.2" />
+            <path d="M ${x - 20} ${y} H ${x - 12} L ${x - 8} ${y - 8} L ${x - 2} ${y + 8} L ${x + 4} ${y - 8} L ${x + 10} ${y + 8} L ${x + 13} ${y} H ${x + 20}" fill="none" stroke="${P.load}" stroke-width="2" stroke-linejoin="round" />
+            ${T(x - 21, y - 11, '+', P.load, 8, 700, MONO)}${T(x + 21, y - 11, '−', P.ground, 8, 700, MONO)}
+            ${T(x, y - 30, id + (rating ? ` (${rating})` : ''), P.load, 10, 700, MONO)}${T(x, y + 36, label, P.ink, 10, 400, SANS)}`;
         case 'ground':
           return `<rect x="${x - 26}" y="${y - 24}" width="52" height="48" rx="6" fill="${P.panel}" stroke="${P.ground}" stroke-width="1.8" />
             <line x1="${x}" y1="${y - 14}" x2="${x}" y2="${y + 2}" stroke="${P.ink}" stroke-width="2" />
@@ -825,7 +869,8 @@
         toSegs(pts).forEach(sg => placed.push({ ...sg, pins: [c.f.key, c.t.key] }));
         pinUse[c.f.key] = (pinUse[c.f.key] || 0) + 1; pinUse[c.t.key] = (pinUse[c.t.key] || 0) + 1;
 
-        const circ = CIRCUITS.includes(c.raw.circuit) ? c.raw.circuit : 'ground';
+        const negEnd = e => (e.comp.type === 'battery' && e.pin === '-') || e.comp.type === 'ground';
+        const circ = (negEnd(c.f) || negEnd(c.t)) ? 'ground' : (CIRCUITS.includes(c.raw.circuit) ? c.raw.circuit : 'ground');
         const circCol = P[circ];
         const wc = parseWireColor(c.raw.wire_color);
         let stroke = circCol, casing = P.halo, sw = 2.2, cw = 5.5, tracer = null;
@@ -1007,10 +1052,10 @@ ELECTRICAL RULES
 2. Every battery supply passes through a fuse before relay pin 30. Choose the fuse so the load is at most 80% of its rating AND the fuse rating does not exceed the ampacity of the thinnest cable downstream of it (planning ampacities: ${amp}). If those conflict, use heavier cable for the downstream runs.
 3. Connect battery "-" to the chassis earth stud, normally through a master isolator in the battery negative (BAT:- to isolator IN, isolator OUT to the ground component) unless the user says otherwise.
 4. Every load "-" pin and every relay pin 85 connects to a ground component's "GND" pin.
-5. Use "motor" for pumps and fans, "thermal_switch" for thermostats, "inertia_switch" for inertia cutoffs, "isolator" for master switches. For a 3-position Off/On/Auto switch use "switch_3pos": COM goes to relay pin 86, AUTO goes to the automatic trigger, ON goes to a separately fused battery feed (add a small fuse, about 5A, with 1.0mm² or heavier cable).
+5. Use "load" for ECUs, ignition coils, instruments and other fixed electronic loads, and "motor" for pumps and fans, "thermal_switch" for thermostats, "inertia_switch" for inertia cutoffs, "isolator" for master switches. For a 3-position Off/On/Auto switch use "switch_3pos": COM goes to relay pin 86, AUTO goes to the automatic trigger, ON goes to a separately fused battery feed (add a small fuse, about 5A, with 1.0mm² or heavier cable).
 6. Put the rated current in the rating of every lamp and motor (for example "8.3A") and the fuse rating in every fuse (for example "20A").
 7. Units: UK terminology, metric thinwall cable (mm²) as a string in gauge_mm2, wire_color like "Red" or "Blue/White". Assume 12.6V static and 14.2V running.
-8. State wattage, voltage and cable-run assumptions in "assumptions". Put practical notes in "warnings" (fuse close to battery, earthing, voltage drop). Do not quote regulation numbers; tell the user to check the current Motorsport UK Blue Book and road-lighting rules.
+8. State wattage, voltage and cable-run assumptions in "assumptions". Put practical notes in "warnings" (fuses close to the battery, earthing, keeping runs short, scrutineering points such as isolator and inertia switch requirements). Do not invent voltage-drop figures: the app calculates them from your gauges. Do not quote regulation numbers; tell the user to check the current Motorsport UK Blue Book. Mention road-lighting rules only if the design contains lamps.
 Return only JSON matching the schema.`;
     }
   </script>
@@ -1150,7 +1195,7 @@ Return only JSON matching the schema.`;
       note:  { icon: '●', cls: 'text-sky-300', label: 'note' },
     };
     function runChecks(netlist) {
-      lastReport = analyse(netlist);
+      lastReport = analyse(netlist, runLen);
       const { issues, passes } = lastReport;
       const cnt = s => issues.filter(i => i.sev === s).length;
       const e = cnt('error'), w = cnt('warn'), n = cnt('note');
@@ -1293,7 +1338,7 @@ Return only JSON matching the schema.`;
     let jsonTimer = null;
     jsonEditor.addEventListener('input', () => { clearTimeout(jsonTimer); jsonTimer = setTimeout(() => tryRenderFromEditor(false), 450); });
 
-    $('runLenInput').addEventListener('input', e => { const v = parseFloat(e.target.value); if (v > 0) { runLen = v; renderBom(); } });
+    $('runLenInput').addEventListener('input', e => { const v = parseFloat(e.target.value); if (v > 0) { runLen = v; renderBom(); runChecks(currentNetlist); applyFlags(); } });
 
     $('wireModeBtn').addEventListener('click', () => {
       wireMode = wireMode === 'circuit' ? 'actual' : 'circuit';
