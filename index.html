@@ -454,6 +454,9 @@
       P.comps.forEach(c => (TYPES[c.type]?.internal || []).forEach(([a, b, k]) => {
         link(`${c.id}:${a}`, `${c.id}:${b}`, k, null); link(`${c.id}:${b}`, `${c.id}:${a}`, k, null);
       }));
+      // All earth studs are bolted to the same shell: treat them as one chassis net (no wire resistance).
+      const gpins = P.comps.filter(c => c.type === 'ground').flatMap(c => Object.keys(pinDefsFor(c)).map(p => `${c.id}:${p}`));
+      gpins.forEach(a => gpins.forEach(b => { if (a !== b) link(a, b, 'chassis', null); }));
       const idOf = key => key.slice(0, key.lastIndexOf(':'));
       const compOf = key => P.byId.get(idOf(key));
       const isTerminal = key => { const c = compOf(key); return !!c && (c.type === 'ground' || c.type === 'battery' || c.type === 'trigger_feed'); };
@@ -584,19 +587,20 @@
           return null;
         };
         const isBatMinus = k => { const c = compOf(k); return c && c.type === 'battery' && k.endsWith(':-'); };
-        const wireI = new Map(), paths = new Map();
+        const wireI = new Map(), paths = new Map(), skipped = [];
         loads.forEach(L => {
           const I = loadAmps(L); if (I == null) return;
           const sup = bfs(`${L.id}:+`, isBatPlus), ret = bfs(`${L.id}:-`, isBatMinus);
-          if (!sup || !ret) return;
+          if (!sup || !ret) { skipped.push(L.id); return; }
           paths.set(L.id, [...sup, ...ret]);
           [...sup, ...ret].forEach(w => wireI.set(w, (wireI.get(w) || 0) + I));
         });
         const R = w => { const c = P.conns[w].raw, g = parseFloat(c.gauge_mm2), len = Number(c.length_m) > 0 ? Number(c.length_m) : runLen; return isFinite(g) && g > 0 ? (20 / g) * len / 1000 : 0; };
         const res = [...paths].map(([id, ws]) => ({ id, v: ws.reduce((a, w) => a + wireI.get(w) * R(w), 0), I: loadAmps(P.byId.get(id)) }));
+        if (skipped.length) add('note', `Voltage drop couldn't be estimated for ${skipped.join(', ')}: no continuous wired path from its supply or earth back to the battery.`, skipped);
         if (res.length) {
           const worst = res.reduce((a, b) => (b.v > a.v ? b : a));
-          section(`Estimated voltage drop is within 3% on every load (worst: ${worst.id} ≈ ${worst.v.toFixed(2)}V, assuming ${runLen} m per wire)`, () => res.forEach(r => {
+          section(`Estimated voltage drop is within 3% on every load${skipped.length ? ' that could be traced' : ''} (worst: ${worst.id} ≈ ${worst.v.toFixed(2)}V, assuming ${runLen} m per wire)`, () => res.forEach(r => {
             const pct = 100 * r.v / 12;
             if (pct > 3) add(pct > 5 ? 'error' : 'warn', `${r.id}: estimated voltage drop ≈ ${r.v.toFixed(2)}V (${pct.toFixed(1)}%) at ${r.I.toFixed(1)}A, supply plus return, assuming ${runLen} m per wire. Use heavier cable or shorter runs. Set length_m on each wire for real lengths; fuse, relay and isolator contact resistance is not included.`, [r.id]);
           }));
