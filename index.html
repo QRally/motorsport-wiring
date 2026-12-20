@@ -128,9 +128,16 @@
       <section class="bg-panel border border-borderDark rounded-xl p-4 flex flex-col gap-3">
         <div class="flex items-center justify-between gap-2">
           <h2 class="text-xs font-semibold uppercase tracking-wider text-gray-300">Circuit Requirements</h2>
-          <input id="modelInput" value="gemini-3.5-flash-lite" spellcheck="false" title="Gemini model name"
-            class="w-36 text-[10px] font-mono px-1.5 py-0.5 rounded bg-oled text-accentYellow border border-yellow-400/30 focus:outline-none focus:border-accentYellow" />
+          <div class="flex items-center gap-1 min-w-0">
+            <select id="modelSelect" title="Gemini model"
+              class="max-w-[10rem] text-[10px] font-mono px-1.5 py-0.5 rounded bg-oled text-accentYellow border border-yellow-400/30 focus:outline-none focus:border-accentYellow"></select>
+            <button id="refreshModelsBtn" type="button" title="List the models your API key can use"
+              class="text-[11px] leading-none px-1.5 py-0.5 rounded bg-oled border border-borderDark text-gray-300 hover:text-white cursor-pointer">↻</button>
+          </div>
         </div>
+
+        <input id="modelInput" placeholder="custom model name, e.g. gemini-3.5-flash-lite" spellcheck="false"
+          class="hidden w-full text-[11px] font-mono px-2 py-1 rounded bg-oled text-accentYellow border border-yellow-400/30 focus:outline-none focus:border-accentYellow" />
 
         <textarea id="requirementsInput" rows="4"
           class="w-full p-3 text-xs font-mono bg-oled border border-borderDark rounded-lg text-gray-100 placeholder-gray-500 focus:outline-none focus:border-accentYellow leading-relaxed resize-y"
@@ -205,8 +212,6 @@
             <button id="resetViewBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">Reset View</button>
             <button id="printBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">Print</button>
             <button id="exportSvgBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-accentYellow hover:bg-yellow-300 text-black transition cursor-pointer">Export SVG</button>
-            <button id="exportJsonBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">Export JSON</button>
-            <button id="exportCsvBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">Export BOM CSV</button>
           </div>
         </div>
 
@@ -338,12 +343,6 @@
       const base = COLOR_HEX[parts[0]] || null;
       const tracer = parts[1] ? (COLOR_HEX[parts[1]] || null) : null;
       return { base, tracer };
-    }
-    function isGreenYellow(s) {
-      return /green[\s/_-]*yellow|yellow[\s/_-]*green/i.test(String(s || ''));
-    }
-    function isIgnitionLoad(comp) {
-      return comp?.type === 'motor' && /\b(ign|ignition|coil|ecu|cdi)\b/i.test(`${comp.id || ''} ${comp.label || ''}`);
     }
     function luminance(hex) {
       const n = parseInt(hex.slice(1), 16);
@@ -585,24 +584,6 @@
         });
       });
 
-      // --- UK 12V wire-colour conventions
-      section('Wire colours follow UK 12V conventions', () => {
-        P.conns.filter(c => c.ok).forEach(c => {
-          const col = String(c.raw.wire_color || '').toLowerCase();
-          const circ = c.raw.circuit;
-          if (isGreenYellow(col) && circ !== 'ground') {
-            add('warn', `${c.raw.from}→${c.raw.to}: "${c.raw.wire_color}" is normally earth-only in the UK, not a ${circ} wire.`, [c.f.comp.id, c.t.comp.id]);
-          }
-          const isNegLeg = (c.f.comp.type === 'battery' && c.f.pin === '-') ||
-                           (c.t.comp.type === 'battery' && c.t.pin === '-') ||
-                           c.f.comp.type === 'isolator' ||
-                           c.t.comp.type === 'isolator';
-          if (col === 'black' && (circ === 'power' || circ === 'load') && !isNegLeg) {
-            add('warn', `${c.raw.from}→${c.raw.to}: Black is normally reserved for earth/negative, not a ${circ} feed.`, [c.f.comp.id, c.t.comp.id]);
-          }
-        });
-      });
-
       const order = { error: 0, warn: 1, note: 2 };
       issues.sort((a, b) => order[a.sev] - order[b.sev]);
       return { issues, passes };
@@ -777,12 +758,6 @@
             ${T(x - 20, y + 4, '+', P.load, 9, 700, MONO)}${T(x + 20, y + 4, '−', P.ground, 9, 700, MONO)}
             ${T(x, y - 36, id + (rating ? ` (${rating})` : ''), P.load, 10, 700, MONO)}${T(x, y + 42, label, P.ink, 10, 400, SANS)}`;
         case 'motor':
-          if (isIgnitionLoad(comp)) {
-            return `<rect x="${x - 28}" y="${y - 24}" width="56" height="48" rx="6" fill="${P.panel}" stroke="${P.load}" stroke-width="2.2" />
-              ${T(x, y + 5, 'IGN', P.load, 15, 700, MONO)}
-              ${T(x - 20, y - 10, '+', P.load, 8.5, 700, MONO)}${T(x + 20, y - 10, '−', P.ground, 8.5, 700, MONO)}
-              ${T(x, y - 34, id + (rating ? ` (${rating})` : ''), P.load, 10, 700, MONO)}${T(x, y + 40, label, P.ink, 10, 400, SANS)}`;
-          }
           return `<circle cx="${x}" cy="${y}" r="28" fill="${P.panel}" stroke="${P.load}" stroke-width="2.2" />
             ${T(x, y + 8, 'M', P.load, 22, 700, MONO)}
             ${T(x - 21, y - 4, '+', P.load, 9, 700, MONO)}${T(x + 21, y - 4, '−', P.ground, 9, 700, MONO)}
@@ -853,14 +828,7 @@
         const wc = parseWireColor(c.raw.wire_color);
         let stroke = circCol, casing = P.halo, sw = 2.2, cw = 5.5, tracer = null;
         if (actual && wc.base) {
-          if (isGreenYellow(c.raw.wire_color) && circ !== 'ground') {
-            stroke = COLOR_HEX.yellow;
-            tracer = COLOR_HEX.red;
-          } else {
-            stroke = wc.base;
-            tracer = wc.tracer;
-          }
-          sw = 2.4; cw = 5.2;
+          stroke = wc.base; sw = 2.4; cw = 5.2; tracer = wc.tracer;
           casing = luminance(stroke) < 0.2 ? '#9ca3af' : '#0b0b0b';
         }
         const d = 'M ' + pts.map(p => p.join(' ')).join(' L ');
@@ -884,10 +852,10 @@
         outer: for (const sg of segs) {
           for (const t of [0.5, 0.33, 0.67, 0.2, 0.8]) {
             const cx = sg.h ? sg.x1 + t * (sg.x2 - sg.x1) : sg.x1 + 8 + lw / 2;
-            const cy = sg.h ? sg.y1 - 11 : sg.y1 + t * (sg.y2 - sg.y1);
+            const cy = sg.h ? sg.y1 - 9 : sg.y1 + t * (sg.y2 - sg.y1);
             const r = { x1: cx - lw / 2, y1: cy - lh / 2 - 1, x2: cx + lw / 2, y2: cy + lh / 2 - 1 };
-            const hit = rects.some(q => r.x1 < q.x2 + 4 && r.x2 > q.x1 - 4 && r.y1 < q.y2 + 4 && r.y2 > q.y1 - 4) ||
-                        labelRects.some(q => r.x1 < q.x2 + 4 && r.x2 > q.x1 - 4 && r.y1 < q.y2 + 3 && r.y2 > q.y1 - 3);
+            const hit = rects.some(q => r.x1 < q.x2 && r.x2 > q.x1 && r.y1 < q.y2 && r.y2 > q.y1) ||
+                        labelRects.some(q => r.x1 < q.x2 + 2 && r.x2 > q.x1 - 2 && r.y1 < q.y2 + 1 && r.y2 > q.y1 - 1);
             if (!chosen) chosen = { cx, cy, r };
             if (!hit) { chosen = { cx, cy, r }; break outer; }
           }
@@ -1039,7 +1007,7 @@ ELECTRICAL RULES
 4. Every load "-" pin and every relay pin 85 connects to a ground component's "GND" pin.
 5. Use "motor" for pumps and fans, "thermal_switch" for thermostats, "inertia_switch" for inertia cutoffs, "isolator" for master switches. For a 3-position Off/On/Auto switch use "switch_3pos": COM goes to relay pin 86, AUTO goes to the automatic trigger, ON goes to a separately fused battery feed (add a small fuse, about 5A, with 1.0mm² or heavier cable).
 6. Put the rated current in the rating of every lamp and motor (for example "8.3A") and the fuse rating in every fuse (for example "20A").
-7. Units: UK terminology, metric thinwall cable (mm²) as a string in gauge_mm2. Assume 12.6V static and 14.2V running. Follow UK 12V wire colours: Red for fused permanent/main feeds, White/Red or Yellow for switched high-current loads, Blue or Blue/White for relay triggers/coils, Black for earth/negative only. Never use Green/Yellow on non-ground wires.
+7. Units: UK terminology, metric thinwall cable (mm²) as a string in gauge_mm2, wire_color like "Red" or "Blue/White". Assume 12.6V static and 14.2V running.
 8. State wattage, voltage and cable-run assumptions in "assumptions". Put practical notes in "warnings" (fuse close to battery, earthing, voltage drop). Do not quote regulation numbers; tell the user to check the current Motorsport UK Blue Book and road-lighting rules.
 Return only JSON matching the schema.`;
     }
@@ -1078,10 +1046,52 @@ Return only JSON matching the schema.`;
     // ---- Local storage (key + model) --------------------------------------------
     try {
       const k = localStorage.getItem('motorsport_wiring_gemini_key'); if (k) apiKeyInput.value = k;
-      const m = localStorage.getItem('motorsport_wiring_gemini_model'); if (m) modelInput.value = m;
     } catch (e) { /* storage unavailable */ }
     apiKeyInput.addEventListener('input', () => { try { localStorage.setItem('motorsport_wiring_gemini_key', apiKeyInput.value.trim()); } catch (e) {} });
-    modelInput.addEventListener('input', () => { try { localStorage.setItem('motorsport_wiring_gemini_model', modelInput.value.trim()); } catch (e) {} });
+
+    // ---- Model picker ------------------------------------------------------------
+    const modelSelect = $('modelSelect');
+    const DEFAULT_MODELS = ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro'];
+    const MODEL_KEY = 'motorsport_wiring_gemini_model', MODEL_LIST_KEY = 'motorsport_wiring_gemini_models';
+    function getModel() {
+      return modelSelect.value === '__custom' ? (modelInput.value.trim() || DEFAULT_MODELS[0]) : modelSelect.value;
+    }
+    function setModelOptions(list, selected) {
+      const uniq = [...new Set([selected, ...list].filter(Boolean))];
+      modelSelect.innerHTML = uniq.map(m => `<option value="${escapeXml(m)}">${escapeXml(m)}</option>`).join('') + '<option value="__custom">Custom…</option>';
+      modelSelect.value = selected;
+    }
+    (function initModels() {
+      let saved = null, list = DEFAULT_MODELS;
+      try { saved = localStorage.getItem(MODEL_KEY); const l = JSON.parse(localStorage.getItem(MODEL_LIST_KEY) || 'null'); if (Array.isArray(l) && l.length) list = l; } catch (e) {}
+      setModelOptions(list, saved && saved !== '__custom' ? saved : list[0]);
+    })();
+    function persistModel() { try { localStorage.setItem(MODEL_KEY, getModel()); } catch (e) {} }
+    modelSelect.addEventListener('change', () => {
+      modelInput.classList.toggle('hidden', modelSelect.value !== '__custom');
+      if (modelSelect.value === '__custom') modelInput.focus();
+      persistModel();
+    });
+    modelInput.addEventListener('input', persistModel);
+    $('refreshModelsBtn').addEventListener('click', async () => {
+      const key = apiKeyInput.value.trim();
+      if (!key) { showFeedback('Enter your API key first, then press ↻ to list the models it can use.', 'error'); return; }
+      showFeedback('Asking Google which models your key can use…', 'info');
+      try {
+        const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': key } });
+        if (!res.ok) throw new Error(`API error ${res.status}: ${(await res.text()).slice(0, 160)}`);
+        const data = await res.json();
+        const list = (data.models || [])
+          .filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /gemini/i.test(m.name) && !/embed|tts|image|live|audio|robotics|computer-use|aqa/i.test(m.name))
+          .map(m => m.name.replace(/^models\//, '')).sort().reverse();
+        if (!list.length) throw new Error('No text-generation Gemini models were returned for this key.');
+        try { localStorage.setItem(MODEL_LIST_KEY, JSON.stringify(list)); } catch (e) {}
+        const cur = getModel();
+        setModelOptions(list, list.includes(cur) ? cur : list[0]);
+        modelInput.classList.add('hidden'); persistModel();
+        showFeedback(`${list.length} models available. Selected ${getModel()}.`, 'success');
+      } catch (err) { showFeedback(`Couldn't list models: ${err.message}`, 'error'); }
+    });
 
     // ---- Rendering --------------------------------------------------------------
     function renderSchematic(netlist) {
@@ -1182,19 +1192,27 @@ Return only JSON matching the schema.`;
 
     async function callGemini(userText) {
       const apiKey = apiKeyInput.value.trim();
-      const model = modelInput.value.trim() || 'gemini-3.5-flash-lite';
+      const model = getModel();
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
       const payload = {
         systemInstruction: { parts: [{ text: buildSystemInstruction() }] },
         contents: [{ role: 'user', parts: [{ text: userText }] }],
         generationConfig: { responseMimeType: 'application/json', responseSchema: RESPONSE_SCHEMA, temperature: 0.2 },
       };
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-        body: JSON.stringify(payload),
-      });
-      if (!response.ok) throw new Error(`API error ${response.status}: ${(await response.text()).slice(0, 200)}`);
+      const send = body => fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }, body: JSON.stringify(body) });
+      let response = await send(payload);
+      if (response.status === 400) {
+        // some models reject responseSchema: retry once with plain JSON mode (the checker still audits the result)
+        const t = await response.clone().text();
+        if (/schema|responseMimeType|JSON mode/i.test(t)) {
+          delete payload.generationConfig.responseSchema;
+          response = await send(payload);
+        }
+      }
+      if (!response.ok) {
+        const t = (await response.text()).slice(0, 200);
+        throw new Error(`API error ${response.status} (${model}): ${t}${response.status === 404 ? ' — press ↻ next to the model box to list the models your key can use.' : ''}`);
+      }
       const data = await response.json();
       const cand = data?.candidates?.[0];
       const rawText = (cand?.content?.parts || []).map(p => p.text || '').join('');
@@ -1300,36 +1318,15 @@ Return only JSON matching the schema.`;
     });
     $('printBtn').addEventListener('click', () => window.print());
 
-    function downloadFile(filename, content, mime) {
-      const url = URL.createObjectURL(new Blob([content], { type: mime }));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    }
-
-    const netlistSlug = () => (currentNetlist.title || 'motorsport-schematic').toLowerCase().replace(/[^a-z0-9]+/g, '-');
-
     $('exportSvgBtn').addEventListener('click', () => {
       const svg = svgDocument(currentNetlist, PAL.light, { actual: wireMode === 'actual', background: true, titleBlock: true });
-      downloadFile(`${netlistSlug()}.svg`, svg, 'image/svg+xml;charset=utf-8');
+      const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(currentNetlist.title || 'motorsport-schematic').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.svg`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
       showFeedback('Exported a print-ready (light theme) SVG with a title block.', 'success');
-    });
-
-    $('exportJsonBtn').addEventListener('click', () => {
-      downloadFile(`${netlistSlug()}.json`, JSON.stringify(currentNetlist, null, 2), 'application/json;charset=utf-8');
-      showFeedback('Exported netlist JSON.', 'success');
-    });
-
-    $('exportCsvBtn').addEventListener('click', () => {
-      const rows = buildBom(currentNetlist, runLen);
-      const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-      const csv = ['Item,Qty,Notes', ...rows.map(r => [esc(r.item), esc(r.qty ?? 1), esc(r.notes || '')].join(','))].join('\r\n');
-      downloadFile(`${netlistSlug()}-bom.csv`, csv, 'text/csv;charset=utf-8');
-      showFeedback('Exported Bill of Materials CSV.', 'success');
     });
 
     loadNetlistIntoEditorAndRender(structuredClone(DEFAULT_NETLIST));
