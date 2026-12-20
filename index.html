@@ -211,7 +211,9 @@
             <button id="wireModeBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">Wire colours: circuit</button>
             <button id="resetViewBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">Reset View</button>
             <button id="printBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">Print</button>
-            <button id="exportSvgBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-accentYellow hover:bg-yellow-300 text-black transition cursor-pointer">Export SVG</button>
+            <button id="openBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer" title="View the print-ready schematic in a new tab">Open</button>
+            <button id="exportPngBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-accentYellow hover:bg-yellow-300 text-black transition cursor-pointer" title="Download a PNG, viewable anywhere">PNG</button>
+            <button id="exportSvgBtn" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-oled hover:bg-neutral-800 border border-borderDark text-gray-300 transition cursor-pointer">SVG</button>
           </div>
         </div>
 
@@ -1318,15 +1320,47 @@ Return only JSON matching the schema.`;
     });
     $('printBtn').addEventListener('click', () => window.print());
 
-    $('exportSvgBtn').addEventListener('click', () => {
-      const svg = svgDocument(currentNetlist, PAL.light, { actual: wireMode === 'actual', background: true, titleBlock: true });
-      const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+    // ---- Export / view (light, print-ready theme) ---------------------------------
+    function lightExport() {
+      const o = { actual: wireMode === 'actual', background: true, titleBlock: true };
+      const b = buildSchematic(currentNetlist, PAL.light, o);
+      return { svg: svgDocument(currentNetlist, PAL.light, o), width: b.width, height: b.height };
+    }
+    const exportName = () => (currentNetlist.title || 'motorsport-schematic').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'schematic';
+    function downloadBlob(blob, filename) {
+      const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url;
-      a.download = `${(currentNetlist.title || 'motorsport-schematic').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.svg`;
+      a.href = url; a.download = filename;
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      showFeedback('Exported a print-ready (light theme) SVG with a title block.', 'success');
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }
+    $('exportSvgBtn').addEventListener('click', () => {
+      downloadBlob(new Blob([lightExport().svg], { type: 'image/svg+xml;charset=utf-8' }), `${exportName()}.svg`);
+      showFeedback('SVG saved to your Downloads folder. Many phones have no SVG viewer, so use Open or PNG to look at it.', 'success');
+    });
+    $('openBtn').addEventListener('click', () => {
+      const url = URL.createObjectURL(new Blob([lightExport().svg], { type: 'image/svg+xml;charset=utf-8' }));
+      const w = window.open(url, '_blank');
+      if (!w) location.href = url;
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    });
+    $('exportPngBtn').addEventListener('click', () => {
+      const { svg, width, height } = lightExport();
+      const img = new Image();
+      img.onload = () => {
+        const scale = 2, c = document.createElement('canvas');
+        c.width = width * scale; c.height = height * scale;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        c.toBlob(blob => {
+          if (!blob) { showFeedback('Could not create the PNG in this browser. Try Open instead.', 'error'); return; }
+          downloadBlob(blob, `${exportName()}.png`);
+          showFeedback('PNG saved to your Downloads folder (Chrome menu, then Downloads). You can open it from Photos or share it from there.', 'success');
+        }, 'image/png');
+      };
+      img.onerror = () => showFeedback('Could not render the PNG. Try Open instead.', 'error');
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
     });
 
     loadNetlistIntoEditorAndRender(structuredClone(DEFAULT_NETLIST));
