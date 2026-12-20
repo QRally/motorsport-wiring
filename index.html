@@ -591,7 +591,11 @@
           if (isGreenYellow(col) && circ !== 'ground') {
             add('warn', `${c.raw.from}→${c.raw.to}: "${c.raw.wire_color}" is normally earth-only in the UK, not a ${circ} wire.`, [c.f.comp.id, c.t.comp.id]);
           }
-          if (col === 'black' && (circ === 'power' || circ === 'load')) {
+          const isNegLeg = (c.f.comp.type === 'battery' && c.f.pin === '-') ||
+                           (c.t.comp.type === 'battery' && c.t.pin === '-') ||
+                           c.f.comp.type === 'isolator' ||
+                           c.t.comp.type === 'isolator';
+          if (col === 'black' && (circ === 'power' || circ === 'load') && !isNegLeg) {
             add('warn', `${c.raw.from}→${c.raw.to}: Black is normally reserved for earth/negative, not a ${circ} feed.`, [c.f.comp.id, c.t.comp.id]);
           }
         });
@@ -880,7 +884,7 @@
             const cx = sg.h ? sg.x1 + t * (sg.x2 - sg.x1) : sg.x1 + 8 + lw / 2;
             const cy = sg.h ? sg.y1 - 11 : sg.y1 + t * (sg.y2 - sg.y1);
             const r = { x1: cx - lw / 2, y1: cy - lh / 2 - 1, x2: cx + lw / 2, y2: cy + lh / 2 - 1 };
-            const hit = rects.some(q => r.x1 < q.x2 + 2 && r.x2 > q.x1 - 2 && r.y1 < q.y2 + 2 && r.y2 > q.y1 - 2) ||
+            const hit = rects.some(q => r.x1 < q.x2 + 4 && r.x2 > q.x1 - 4 && r.y1 < q.y2 + 4 && r.y2 > q.y1 - 4) ||
                         labelRects.some(q => r.x1 < q.x2 + 4 && r.x2 > q.x1 - 4 && r.y1 < q.y2 + 3 && r.y2 > q.y1 - 3);
             if (!chosen) chosen = { cx, cy, r };
             if (!hit) { chosen = { cx, cy, r }; break outer; }
